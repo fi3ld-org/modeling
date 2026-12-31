@@ -1,7 +1,7 @@
 import { check, finiteJson, id, only, record, reference, transform } from './checks.ts';
 import type { Collection, Edit, Project } from './types.ts';
-import { validateProject, checkedProject } from './validate.ts';
-import { realizeModel } from './generators.ts';
+import { validateProject, checkedProject, checkedCompilation } from './validate.ts';
+import { GeneratorCache, realizeModel } from './generators.ts';
 import { validateSkin } from './skin.ts';
 import { readStrokes } from './skin/paint.ts';
 import { applyCageEdit, checkCagePaint } from './controlCage.ts';
@@ -99,12 +99,47 @@ function updateStack<T>(
     }
 }
 
+function unused(table: object, name: string, scope: string) {
+    check(
+        !Object.hasOwn(table, name),
+        `createOnly edit. ${scope}.${name} already exists. Choose another id.`
+    );
+}
+
+function write<T>(
+    table: Record<string, T>,
+    scope: string,
+    name: string,
+    value: T,
+    createOnly?: boolean
+) {
+    if (createOnly !== undefined)
+        check(typeof createOnly === 'boolean', 'createOnly flag. Use true or false.');
+    if (createOnly) unused(table, name, scope);
+    table[name] = value;
+}
+
+// Generated parts only exist in the expanded view. A protected addition
+// must not silently become an override, even for a forward-referenced recipe.
+function checkAdditions(next: Project, additions: Map<string, Set<string>>) {
+    if (![...additions.keys()].some((name) => next.models[name]?.generator))
+        return validateProject(next);
+    const expanded = new GeneratorCache();
+    checkedCompilation(next, { previous: new GeneratorCache(), next: expanded });
+    for (const [name, keys] of additions) {
+        const generated = expanded.models.get(name);
+        if (generated)
+            for (const key of keys) unused(generated.product.nodes, key, `models.${name}.nodes`);
+    }
+}
+
 /** Commit the entire batch or keep the input untouched. Forward references within a batch are legal. */
 export function editProject(project: Project, edits: readonly Edit[]): Project {
     validateProject(project);
     check(Array.isArray(edits) && edits.length > 0 && edits.length <= 512, 'batch');
     finiteJson(edits);
     const next = structuredClone(project);
+    const additions = new Map<string, Set<string>>();
     let remainingCorners = 1_000_000;
     let remainingCopyBytes = 2_000_000;
     let remainingPaintFaces = 65536;
@@ -119,11 +154,22 @@ export function editProject(project: Project, edits: readonly Edit[]): Project {
                 model.generator = step.value;
                 break;
             }
-            case 'realize':
+            case 'realize': {
                 only(step, 'op id', 'realize');
                 check(remainingRealizations-- > 0, 'realization count');
+                const keys = additions.get(step.id);
+                // Realization removes the recipe before final validation.
+                // Keep its generated keys visible until we check the overrides.
+                const model = next.models[step.id];
+                if (keys?.size) next.models[step.id] = { ...model, nodes: {} };
                 remainingCopyBytes = realizeModel(next, step.id, remainingCopyBytes);
+                if (keys?.size) {
+                    const nodes = next.models[step.id].nodes;
+                    for (const key of keys) unused(nodes, key, `models.${step.id}.nodes`);
+                    Object.assign(nodes, model.nodes);
+                }
                 break;
+            }
             case 'packPaint':
                 remainingPaintFaces = packPaint(next, step, remainingPaintFaces);
                 break;
@@ -190,13 +236,15 @@ export function editProject(project: Project, edits: readonly Edit[]): Project {
             case 'remove': {
                 only(
                     step,
-                    step.op === 'put' ? 'op collection id value' : 'op collection id',
+                    step.op === 'put' ? 'op collection id value createOnly' : 'op collection id',
                     'edit'
                 );
                 check(collections.includes(step.collection), 'collection');
                 const table: Record<string, unknown> =
                     step.collection === 'takes' ? (next.takes ??= {}) : next[step.collection];
-                if (step.op === 'put') table[step.id] = step.value;
+                if (step.collection === 'models') additions.delete(step.id);
+                if (step.op === 'put')
+                    write(table, step.collection, step.id, step.value, step.createOnly);
                 else {
                     check(Object.hasOwn(table, step.id), 'unknown item ' + step.id);
                     delete table[step.id];
@@ -381,7 +429,9 @@ export function editProject(project: Project, edits: readonly Edit[]): Project {
                     step,
                     step.op === 'removeNode' || step.op === 'removeMorph'
                         ? 'op id scene model'
-                        : 'op id scene model value',
+                        : step.op === 'node'
+                          ? 'op id scene model value createOnly'
+                          : 'op id scene model value',
                     'node edit'
                 );
                 check(
@@ -394,11 +444,19 @@ export function editProject(project: Project, edits: readonly Edit[]): Project {
                         : reference(step.model!, next.models, 'model');
                 if (step.op === 'node') {
                     check(step.value, 'node value');
-                    owner.nodes[step.id] = step.value;
+                    const scope = step.scene ? `scenes.${step.scene}` : `models.${step.model}`;
+                    write(owner.nodes, scope + '.nodes', step.id, step.value, step.createOnly);
+                    if (step.createOnly && step.model) {
+                        const keys = additions.get(step.model) ?? new Set<string>();
+                        keys.add(step.id);
+                        additions.set(step.model, keys);
+                    }
                 } else {
                     const node = reference(step.id, owner.nodes, 'node');
-                    if (step.op === 'removeNode') delete owner.nodes[step.id];
-                    else if (step.op === 'removeMorph') {
+                    if (step.op === 'removeNode') {
+                        if (step.model) additions.get(step.model)?.delete(step.id);
+                        delete owner.nodes[step.id];
+                    } else if (step.op === 'removeMorph') {
                         check(node.morph, 'missing morph');
                         delete node.morph;
                     } else if (step.op === 'morph') {
@@ -417,6 +475,6 @@ export function editProject(project: Project, edits: readonly Edit[]): Project {
                 throw new Error('Unsupported simulation edit');
         }
     }
-    validateProject(next);
+    checkAdditions(next, additions);
     return next;
 }

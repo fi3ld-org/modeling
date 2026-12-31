@@ -1,22 +1,15 @@
 import type { Project } from '../src/types.ts';
 import { modeling } from './modeling.ts';
 import { materials } from './materials.ts';
+import { optics } from './optics.ts';
 import { animation } from './animation.ts';
 import { physics } from './physics.ts';
 import { rendering } from './rendering.ts';
 import { game } from './game.ts';
 import { simulation } from './simulation.ts';
 
-export const labs = [
-    'modeling',
-    'materials',
-    'animation',
-    'physics',
-    'rendering',
-    'game',
-    'simulation',
-] as const;
-export type Lab = (typeof labs)[number];
+import type { Lab } from './labs.ts';
+export { labs, type Lab } from './labs.ts';
 
 function make(lab: Lab): Project {
     switch (lab) {
@@ -24,6 +17,8 @@ function make(lab: Lab): Project {
             return modeling();
         case 'materials':
             return materials();
+        case 'optics':
+            return optics();
         case 'animation':
             return animation();
         case 'physics':

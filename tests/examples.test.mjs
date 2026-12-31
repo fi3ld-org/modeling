@@ -7,6 +7,7 @@ test('lab names resolve to independent editable project data', () => {
     assert.deepEqual(labs, [
         'modeling',
         'materials',
+        'optics',
         'animation',
         'physics',
         'rendering',

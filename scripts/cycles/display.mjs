@@ -33,6 +33,19 @@ function code(v) {
     return Math.round(255 * (v <= 0.0031308 ? v * 12.92 : 1.055 * v ** (1 / 2.4) - 0.055));
 }
 
+// The rounded sRGB code is monotone. An interval with identical endpoint
+// codes is exact throughout. At a rounding boundary use the original curve.
+const bins = 32768;
+const codes = new Uint8Array(bins + 1);
+for (let i = 0; i <= bins; ++i) codes[i] = code(i / bins);
+function quantize(v) {
+    if (v > 0 && v < 1) {
+        const i = Math.floor(v * bins);
+        if (codes[i] === codes[i + 1]) return codes[i];
+    }
+    return code(v);
+}
+
 export function displayPixel(out, offset, tone, r, g, b) {
     if (!Number.isFinite(r + g + b)) throw new Error('Non-finite light in EXR output');
     r = Math.max(0, r);
@@ -69,9 +82,9 @@ export function displayPixel(out, offset, tone, r, g, b) {
         default:
             throw new Error('Unsupported display tone');
     }
-    out[offset] = code(r);
-    out[offset + 1] = code(g);
-    out[offset + 2] = code(b);
+    out[offset] = quantize(r);
+    out[offset + 1] = quantize(g);
+    out[offset + 2] = quantize(b);
 }
 
 function chunk(tag, data = Buffer.alloc(0)) {
@@ -89,15 +102,18 @@ export function displayPng(exr, width, height, tone) {
     readFrame(exr, width, height, (y, row) => {
         raw ??= Buffer.alloc(height * stride);
         const start = y * stride + 1;
+        // A raw EXR block can start at any byte offset, including on a
+        // big-endian host. Keep one bounded little-endian view per row.
+        const values = new DataView(row.buffer, row.byteOffset, row.byteLength);
+        const channel = width * 4;
         for (let x = 0; x < width; x++) {
-            const channel = width * 4;
             displayPixel(
                 raw,
                 start + 3 * x,
                 tone,
-                row.readFloatLE(3 * channel + x * 4),
-                row.readFloatLE(2 * channel + x * 4),
-                row.readFloatLE(channel + x * 4)
+                values.getFloat32(3 * channel + x * 4, true),
+                values.getFloat32(2 * channel + x * 4, true),
+                values.getFloat32(channel + x * 4, true)
             );
         }
         // Sub filter is inexpensive for stills and compresses smooth gradients.

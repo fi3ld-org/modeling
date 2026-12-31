@@ -78,6 +78,7 @@ static func build(m:Dictionary,maps:Dictionary) -> Material:
         var water := ShaderMaterial.new()
         water.shader=Shader.new()
         water.shader.code=WATER
+        water.set_meta("displaces_vertices",true)
         water.set_shader_parameter("shallow",Color(m.color))
         water.set_shader_parameter("deep",Color(m.water.depth))
         water.set_shader_parameter("foam",Color(m.water.foam))

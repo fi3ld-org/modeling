@@ -4,11 +4,20 @@ import { cornerTangents } from '../../src/tangents.ts';
 
 await MeshoptTangents.ready;
 
-function attribute(values, ids, channels, pick) {
-    const list = [];
-    for (let i = 0; i < ids.length; i++) {
-        const start = ids[i] * channels;
-        pick(list, values, start);
+function numbers(values) {
+    const list = new Array(values.length);
+    for (let i = 0; i < list.length; i++) list[i] = scalar(values[i]);
+    return list.join(' ');
+}
+
+// Format shared attributes once per used vertex. An unindexed (posed)
+// tangent frame is already in corner order, including both sides of seams.
+function attribute(count, ids, channels, pick) {
+    const list = new Array(ids ? ids.length : count);
+    const cache = list.length > count ? new Array(count) : null;
+    for (let i = 0; i < list.length; i++) {
+        const id = ids ? ids[i] : i;
+        list[i] = cache ? (cache[id] ??= pick(id * channels)) : pick(id * channels);
     }
     return list.join(' ');
 }
@@ -32,19 +41,22 @@ export function triangles(mesh, pose, texture, scale) {
         throw new Error('Invalid triangle buffers for still');
     let body =
         '<mesh P="' +
-        vector(positions) +
+        numbers(positions) +
         '" N="' +
-        vector(normals) +
+        numbers(normals) +
         '" verts="' +
-        vector(indices) +
+        numbers(indices) +
         '" nverts="' +
         '3 '.repeat(indices.length / 3).trim() +
         '"';
     if (texture) {
         body +=
             ' UV="' +
-            attribute(uvs, indices, 2, (out, uv, i) =>
-                out.push(scalar(uv[i] * scale), scalar(1 - uv[i + 1] * scale))
+            attribute(
+                n,
+                indices,
+                2,
+                (i) => scalar(uvs[i] * scale) + ' ' + scalar(1 - uvs[i + 1] * scale)
             ) +
             '"';
         if (texture.normal) {
@@ -54,17 +66,24 @@ export function triangles(mesh, pose, texture, scale) {
             const frames = pose.positions
                 ? cornerTangents(MeshoptTangents, { positions, normals, uvs, indices })
                 : tangents;
-            const slots = pose.positions ? Uint32Array.from(indices, (_, i) => i) : indices;
+            const slots = pose.positions ? null : indices;
+            const count = pose.positions ? indices.length : n;
             body +=
                 ' tangent="' +
-                attribute(frames, slots, 4, (out, t, i) =>
-                    out.push(scalar(t[i]), scalar(t[i + 1]), scalar(t[i + 2]))
+                attribute(
+                    count,
+                    slots,
+                    4,
+                    (i) =>
+                        scalar(frames[i]) +
+                        ' ' +
+                        scalar(frames[i + 1]) +
+                        ' ' +
+                        scalar(frames[i + 2])
                 ) +
                 '"';
             body +=
-                ' tangent_sign="' +
-                attribute(frames, slots, 4, (out, t, i) => out.push(scalar(-t[i + 3]))) +
-                '"';
+                ' tangent_sign="' + attribute(count, slots, 4, (i) => scalar(-frames[i + 3])) + '"';
         }
     }
     return body + '/>';

@@ -2,6 +2,7 @@ import { check } from './checks.ts';
 import { parseProject } from './project.ts';
 import { GeneratorCache, type GeneratorPass } from './generators.ts';
 import { buildMesh, type Mesh } from './geometry/index.ts';
+import { opticalProfile, type OpticalProfile } from './geometry/optics.ts';
 import { booleanMesh, type SolidEngine } from './solid.ts';
 import { randomSource, type PixelMaps } from './texture.ts';
 import { compileTextures, type TextureCache } from './projectTextures.ts';
@@ -30,12 +31,47 @@ export type CompiledMesh = Mesh & {
 };
 export type CompiledProject = {
     meshes: Record<string, CompiledMesh>;
+    /** Derived only for active, transmissive solids. Omitted from saved source. */
+    optics?: { profiles: Record<string, OpticalProfile>; materials: string[] };
     materials: Project['materials'];
     textures: Record<string, PixelMaps>;
     scenes: Record<string, Stage>;
     takes?: Project['takes'];
     entry: string;
 };
+
+function refractors(p: Project, scenes: CompiledProject['scenes']) {
+    const clear = new Set(
+        Object.keys(p.materials).filter((id) => {
+            const m = p.materials[id];
+            return (
+                (m.transmission ?? 0) > 0 &&
+                !m.texture &&
+                !m.water &&
+                !m.emission &&
+                !m.doubleSided &&
+                !m.coat &&
+                !m.metallic &&
+                (m.opacity ?? 1) === 1
+            );
+        })
+    );
+    if (!clear.size) return {};
+    const seen = new Set<string>();
+    const optics: Record<string, OpticalProfile> = {};
+    for (const scene of Object.values(scenes))
+        for (const n of scene.nodes) {
+            if (!n.mesh || !n.material || seen.has(n.mesh) || n.morph || n.joints || n.fabric)
+                continue;
+            if (!clear.has(n.material)) continue;
+            seen.add(n.mesh);
+            const profile = opticalProfile(p.meshes[n.mesh]);
+            if (profile) optics[n.mesh] = profile;
+        }
+    return Object.keys(optics).length
+        ? { optics: { profiles: optics, materials: [...clear] } }
+        : {};
+}
 
 function copies(n: Part, r: Repeat): Transform[] {
     const random = randomSource(r.kind === 'scatter' ? r.seed : 1);
@@ -277,6 +313,7 @@ export class ProjectCompiler {
             scenes[name] = built;
         }
         const tangents = await attachTangents(p, meshes, this.tangentCache, options.signal);
+        const optics = refractors(p, scenes);
         options.signal?.throwIfAborted();
         this.#generators = pass.next;
         this.tangentCache = tangents;
@@ -288,6 +325,7 @@ export class ProjectCompiler {
         this.shapePairs = shapePairs;
         return {
             meshes,
+            ...optics,
             materials: p.materials,
             textures,
             scenes,

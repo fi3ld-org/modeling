@@ -19,6 +19,7 @@ export const playerFiles = Object.freeze([
     'fabric.gd',
     'shapes.gd',
     'materials.gd',
+    'optics.gd',
     'capture.gd',
     'observation.gd',
     'framing.gd',

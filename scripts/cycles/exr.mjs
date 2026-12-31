@@ -65,12 +65,16 @@ function unpack(source, expected, compressed) {
     expect(compressed && source.length > 0 && source.length < expected);
     const packed = inflateSync(source, { maxOutputLength: expected });
     expect(packed.length === expected);
-    for (let i = 1; i < packed.length; i++) packed[i] += packed[i - 1] - 128;
+    // Undo prediction directly into the even then odd bytes. Carry the last
+    // value across halves. Buffer stores wrap to a byte at each step.
     const result = Buffer.allocUnsafe(expected);
-    const half = expected / 2;
-    for (let i = 0; i < half; i++) {
-        result[i * 2] = packed[i];
-        result[i * 2 + 1] = packed[i + half];
+    let value = 128,
+        i = 0;
+    for (let parity = 0; parity < 2; parity++) {
+        for (let j = parity; j < expected; j += 2) {
+            value += packed[i++] - 128;
+            result[j] = value;
+        }
     }
     return result;
 }

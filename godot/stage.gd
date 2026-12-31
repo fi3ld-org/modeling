@@ -1,6 +1,7 @@
 extends Node3D
 const Geometry=preload("res://mesh.gd")
 const Materials=preload("res://materials.gd")
+const Optics=preload("res://optics.gd")
 const Motion=preload("res://motion.gd")
 const Controller=preload("res://controller.gd")
 const Take=preload("res://take.gd")
@@ -15,6 +16,7 @@ var parts:={}
 var meshes:={}
 var pickers:={}
 var styles:={}
+var glass:=Optics.new()
 var maps:={}
 var reused:={}
 var water:=[]
@@ -92,6 +94,7 @@ func load_data(data:Dictionary)->bool:
     maps=textures
     reused={"meshes":old_meshes,"textures":old_textures}
     styles.clear()
+    glass.reset(data.get("optics",{}),data.materials)
     water.clear()
     for key in data.materials:
         var mat:=Materials.build(data.materials[key],maps)
@@ -165,7 +168,9 @@ func enter(key:String,animate:bool)->void:
         spec[n.id]=n
         if instanced.has(n.id):continue
         var parent:Node3D=parts.get(n.get("parent",""),container)
-        var item:=Geometry.create(n,meshes.get(n.get("mesh","")),styles.get(n.get("material","")),gravity)
+        var style:Material=styles.get(n.get("material",""))
+        if not glass.profiles.is_empty():style=glass.resolve(n,style)
+        var item:=Geometry.create(n,meshes.get(n.get("mesh","")),style,gravity)
         parent.add_child(item)
         parts[n.id]=item
         if item is RigidBody3D:

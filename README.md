@@ -41,7 +41,7 @@ press R to restart. In the courier example, follow the path with W or the up
 arrow. A and D steer. Space jumps and E activates actions where defined. Set
 `GODOT` before running `pnpm test` to include the headless physics test.
 
-[Explore all seven labs](examples/README.md) · [Geometry recipes](src/geometry/README.md)
+[Explore the labs](examples/README.md) · [Geometry recipes](src/geometry/README.md)
 · [GLB export and its limits](src/gltf/README.md) · [Document types](src/types.ts)
 
 ## Author a file
@@ -51,11 +51,11 @@ import { writeFileSync } from 'node:fs';
 import { emptyProject, editProject, compileProject, inspectMesh, exportGlb } from './dist/index.js';
 
 const project = editProject(emptyProject(), [
-    { op: 'put', collection: 'meshes', id: 'hoop',
+    { op: 'put', collection: 'meshes', id: 'hoop', createOnly: true,
       value: { kind: 'torus', radius: 1, tube: 0.14, segments: 72, rings: 18 } },
     { op: 'put', collection: 'materials', id: 'brass',
       value: { color: '#e6a14e', metallic: 0.72, roughness: 0.26 } },
-    { op: 'node', scene: 'main', id: 'orrery',
+    { op: 'node', scene: 'main', id: 'orrery', createOnly: true,
       value: { mesh: 'hoop', material: 'brass', motion: [
           { property: 'rotation', wave: 'spin', amount: [6.283185, 0, 0], period: 10 }
       ] } }
@@ -72,6 +72,11 @@ interactive editing. Units are meters, seconds and radians. Y points up. The
 default forward direction is negative Z. Instances and clip targets use stable
 names. Repeated parts use zero-based suffixes such as `petal@3`. Slashes separate
 instances from their children in the compiled scene.
+
+Use `createOnly: true` on a `put` or `node` when adding a new resource or
+part. A name already in use in that collection, scene or model, even from
+an earlier operation in the same batch, rejects the batch. Omit the flag for
+an intentional replacement. Check who uses a shared resource first.
 
 Change settings without copying the scene's nodes. For example,
 `{op: "scene", id: "main", value: {environment: {shadows: true}}}` replaces the
@@ -308,9 +313,18 @@ On a lit solid, `transmission` (0 to 1, default 0) lets light through
 the dielectric portion. Keep `opacity` at 1 for full coverage. Set
 `ior` (1 to 3, default 1.5) together with transmission. Use a closed mesh,
 outward normals and distinct interfaces for the ray-traced still. The
-player approximates bending with [screen-space refraction](https://docs.godotengine.org/en/stable/tutorials/3d/standard_material_3d.html#refraction).
-Only opaque detail already on screen can be refracted there. Inspect
-framing in the player and judge the actual magnification with a still.
+player can trace both interfaces of a smooth, closed solid of revolution.
+Use a full turn around X, Y or Z, at most 64 profile edges and plain glass
+with full coverage. The [profile extractor](src/geometry/optics.ts) also
+supports spheres, cylinders and closed lathes. Scale, rotate or move the
+part to change its optical effect. A modifier, deformation or layered material
+can invalidate this shortcut. These cases keep the simpler displacement.
+
+The [player shader](godot/optics.gd) follows a transmitted ray to the exit
+surface and intersects it with the [visible opaque background](https://docs.godotengine.org/en/stable/tutorials/shaders/screen-reading_shaders.html).
+It cannot recover hidden or off-screen detail, combine stacked transparent
+objects or trace repeated internal reflections. Compare the
+[calibration scenes](examples/optics.ts) with a still before judging a lens.
 The [GLB](src/gltf/README.md) carries surface parameters without a volume.
 
 ### Follow the surface across UV cuts
@@ -763,7 +777,7 @@ a local Godot 4 executable. The movie exporter needs a graphics context. It
 runs a separate viewport and may briefly open a small window. Each output
 sample requests a [synchronous draw](https://docs.godotengine.org/en/stable/classes/class_renderingserver.html#class-renderingserver-method-force-draw)
 so a covered window cannot skip frames. Set `GODOT_MOVIE=1` with `GODOT`
-to include the graphical replay and trim test. An installed
+to include the graphical replay, trim and lens calibration tests. An installed
 [standalone Cycles](https://www.cycles-renderer.org/) executable in `CYCLES`
 enables a path-traced still. Neither command needs a running editor.
 

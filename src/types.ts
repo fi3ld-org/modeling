@@ -241,7 +241,8 @@ export type Edit =
     | { op: 'sculptStrength'; id: string; index: number; strength: number }
     | { op: 'removeSculptLayer'; id: string; index: number }
     | { op: 'removeStroke'; id: string; index: number }
-    | { op: 'put' | 'remove'; collection: Collection; id: string; value?: unknown }
+    | { op: 'put'; collection: Collection; id: string; value?: unknown; createOnly?: boolean }
+    | { op: 'remove'; collection: Collection; id: string }
     | {
           op: 'scene';
           id: string;
@@ -251,7 +252,8 @@ export type Edit =
     | { op: 'model'; id: string; value?: Pick<Model, 'clips'>; remove?: 'clips'[] }
     | { op: 'cue'; scene: string; id: string; value: Cue }
     | { op: 'removeCue'; scene: string; id: string }
-    | { op: 'node' | 'removeNode'; scene?: string; model?: string; id: string; value?: Part }
+    | { op: 'node'; scene?: string; model?: string; id: string; value?: Part; createOnly?: boolean }
+    | { op: 'removeNode'; scene?: string; model?: string; id: string }
     | { op: 'copyMesh'; id: string; from: string }
     | { op: 'quadCage'; id: string; from: string; options?: QuadOptions }
     | { op: 'morph'; scene?: string; model?: string; id: string; value: Morph }

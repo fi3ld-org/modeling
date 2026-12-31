@@ -332,7 +332,7 @@ static func create(n:Dictionary,mesh:Mesh,mat:Material,gravity:float) -> Node3D:
         visual.mesh=mesh
         visual.material_override=mat
         if mat is ShaderMaterial:
-            visual.extra_cull_margin=20
+            if mat.has_meta("displaces_vertices"):visual.extra_cull_margin=20
             visual.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
         target.add_child(visual)
     if n.has("light"):
