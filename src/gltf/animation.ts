@@ -84,12 +84,15 @@ export function valuesAt(track: Channel, time: number, base = 0): number[] {
     return out;
 }
 
-// A mixed stepped/continuous sampler can only have one glTF interpolation
-// mode. Keep the left pose right up to the last float32 before a cut.
-export function before(time: number) {
+// A continuous sampler must hold its approach up to the last float32 before
+// a jump. Importers such as Blender 5.3 merge keys within 0.01 frames. If
+// they keep the value after a reset, the entire preceding journey can vanish.
+// Evaluate the actual curve a millisecond earlier too (separate at 12+ fps).
+export function sampleBeforeCut(time: number, mark: (time: number) => void) {
+    if (time > Math.fround(0.001)) mark(Math.fround(time - 0.001));
     const f = Float32Array.of(time);
     new Uint32Array(f.buffer)[0]--;
-    return f[0];
+    mark(f[0]);
 }
 
 /** glTF interpolates rotations on the shortest arc. Sample within a span so full turns survive. */

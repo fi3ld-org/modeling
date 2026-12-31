@@ -2,7 +2,7 @@ import { check } from '../checks.ts';
 import type { Channel, Stage } from '../compile.ts';
 import { dot, offset } from '../geometry/math.ts';
 import type { Vec3 } from '../types.ts';
-import { before, lookAt, valuesAt } from './animation.ts';
+import { lookAt, sampleBeforeCut, valuesAt } from './animation.ts';
 
 export type CameraSamples = { times: number[]; values: number[]; interpolation: 'STEP' | 'LINEAR' };
 type View = { time: number; direction: Vec3; rotation: number[] };
@@ -86,7 +86,8 @@ export function cameraMotion(stage: Stage) {
         for (const [i, key] of track.keys.entries()) {
             const time = Math.fround(key[0]);
             knots.add(time);
-            if (!discrete && i && track.interpolation === 'step') knots.add(before(time));
+            if (!discrete && i && track.interpolation === 'step')
+                sampleBeforeCut(time, (t) => knots.add(t));
         }
     }
     function at(time: number): View {

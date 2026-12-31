@@ -307,6 +307,55 @@ test('a slow requested grid cannot erase full turns, rapid oscillations or short
     }
 });
 
+test('a linear loop keeps its approach if an editor merges the two keys at a cut', async () => {
+    const p = emptyProject();
+    p.scenes.main.nodes = { carriage: {} };
+    p.scenes.main.clips = ['ride'];
+    const duration = 16.8;
+    p.clips.ride = {
+        duration,
+        loop: true,
+        tracks: [
+            {
+                node: 'carriage',
+                property: 'position',
+                keys: [
+                    [0, -42, 0, 0],
+                    [duration, 42, 0, 0],
+                ],
+            },
+        ],
+    };
+    const { at, curves } = decode(
+        exportGlb(await compileProject(p), undefined, { motionDuration: 2 * duration })
+    );
+    const channel = curves.get('carriage.translation');
+    assert.equal(channel.interpolation, 'LINEAR');
+    for (const cut of [Math.fround(duration), Math.fround(2 * duration)]) {
+        const index = channel.times.indexOf(cut);
+        const left = channel.times[index - 1];
+        assert.ok(left < cut && cut - left < 0.00001);
+        near(at('carriage', 'translation', left), [42, 0, 0]);
+        near(at('carriage', 'translation', cut), [-42, 0, 0]);
+    }
+    // At 12–120 fps Blender 5.3 can keep the earlier time and the later value.
+    for (const fps of [12, 24, 30, 60, 120]) {
+        const times = [];
+        const values = [];
+        channel.times.forEach((time, i) => {
+            if (times.length && (time - times.at(-1)) * fps < 0.01) values.length -= 3;
+            else times.push(time);
+            values.push(...channel.values.slice(3 * i, 3 * i + 3));
+        });
+        curves.set('carriage.translation', { ...channel, times, values });
+        for (const base of [0, duration]) {
+            for (const time of [0.2, 8.4, 16.793]) {
+                near(at('carriage', 'translation', base + time), [-42 + time * 5, 0, 0]);
+            }
+        }
+    }
+});
+
 test('a stepped channel loops at the boundary, clips at the requested end and holds delayed first keys', async () => {
     const p = emptyProject();
     p.scenes.main.nodes = { box: {} };

@@ -72,7 +72,12 @@ The exporter preserves original keys inside the shot and adds samples for curves
 delays, loop boundaries and fast movement. Pure stepped channels use STEP. Continuous
 channels use LINEAR and rotations use shortest-arc quaternion interpolation. A jump on
 a continuous channel holds the left pose through the previous float32 instant.
-Editors that round times to whole frames may move cuts or merge nearby keys.
+The exporter also samples the curve one millisecond before a cut when that
+time is positive. This keeps the approach to a loop reset or mixed camera cut
+in editors that combine nearby keys. For example, Blender 5.3.1 can merge
+the last two keys of a loop and flatten the preceding movement. An editor
+that merges the keys can still blend the last millisecond across the cut.
+Check the result at the destination frame rate.
 
 The sampling rate is a starting grid. Oscillations receive at least 16 samples per
 period. The exporter subdivides continuous turns above 45 degrees of combined Euler

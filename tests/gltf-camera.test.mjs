@@ -294,6 +294,8 @@ test('mixed continuous motion and cuts hold to the previous float32 time on eith
             ])
         );
         const times = result.glb.rotation.times;
+        assert.ok(times.some((t) => t > 0.99 && t <= 0.9991));
+        assert.ok(times.some((t) => t > 1.99 && t <= 1.9991));
         assert.equal(times[times.indexOf(1) - 1], 1 - 2 ** -24);
         assert.equal(times[times.indexOf(2) - 1], 2 - 2 ** -23);
         verify(result, [0, 0.7, 1 - 2 ** -24, 1, 1.15, 2 - 2 ** -23, 2, 4]);

@@ -1,7 +1,7 @@
 import { check } from '../checks.ts';
 import type { Channel } from '../compile.ts';
 import type { Motion, Vec3 } from '../types.ts';
-import { before, quaternion, valuesAt } from './animation.ts';
+import { quaternion, sampleBeforeCut, valuesAt } from './animation.ts';
 
 export type Wave = Exclude<Motion, { wave: 'pose' }>;
 type Key = [number, ...number[]];
@@ -71,7 +71,7 @@ export function motionKeys(curve: Curve, { duration, rate, reserve }: Clock): Ch
         if (time > end) return;
         if (cut && time > 0 && !step) {
             cuts.add(time);
-            mark(before(time));
+            sampleBeforeCut(time, mark);
         }
         if (!times.has(time)) {
             reserve(cost);
