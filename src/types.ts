@@ -2,7 +2,8 @@ import type { Geometry, Modifier, Point3 } from './geometry/types.ts';
 import type { LevelRequest } from './levels.ts';
 import type { SkinBinding } from './skin.ts';
 import type { CageEdit } from './controlCage.ts';
-import type { CageTopologyEdit } from './geometry/index.ts';
+import type { CageTopologyEdit, CageTransformEdit } from './geometry/index.ts';
+import type { Stroke } from './ink.ts';
 import type { Take } from './take.ts';
 
 export type Vec3 = Point3;
@@ -30,6 +31,7 @@ export type Material = {
 export type Texture = {
     kind: 'grain' | 'ridges' | 'tiles' | 'marble' | 'clouds';
     colors: [string, string];
+    strokes?: Stroke[];
     seed?: number;
     frequency?: number;
     size?: number;
@@ -171,6 +173,9 @@ type SceneSettings = Omit<Scene, 'nodes'>;
 export type Edit =
     | CageEdit
     | CageTopologyEdit
+    | CageTransformEdit
+    | { op: 'stroke'; id: string; index?: number; value: Stroke }
+    | { op: 'removeStroke'; id: string; index: number }
     | { op: 'put' | 'remove'; collection: Collection; id: string; value?: unknown }
     | {
           op: 'scene';

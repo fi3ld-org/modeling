@@ -3,7 +3,7 @@ import type { Collection, Edit, Project } from './types.ts';
 import { validateProject } from './validate.ts';
 import { validateSkin } from './skin.ts';
 import { applyCageEdit, checkCagePaint } from './controlCage.ts';
-import { applyCageTopologyEdit } from './geometry/index.ts';
+import { applyCageTopologyEdit, applyCageTransform } from './geometry/index.ts';
 
 export function emptyProject(): Project {
     return {
@@ -58,12 +58,32 @@ function settings(project: Project, step: Extract<Edit, { op: 'scene' | 'model' 
     Object.assign(owner, value);
 }
 
+function updateStack<T>(
+    stack: T[],
+    step: { index?: number; value?: T },
+    kind: 'modifier' | 'stroke',
+    remove: boolean
+) {
+    only(step, remove ? 'op id index' : 'op id index value', kind + ' edit');
+    const index = step.index;
+    if (index !== undefined)
+        check(Number.isInteger(index) && index >= 0 && index < stack.length, kind + ' index');
+    if (remove) {
+        check(index !== undefined, kind + ' index');
+        stack.splice(index, 1);
+    } else {
+        check(step.value, kind + ' value');
+        stack[index ?? stack.length] = step.value;
+    }
+}
+
 /** Commit the entire batch or keep the input untouched. Forward references within a batch are legal. */
 export function editProject(project: Project, edits: readonly Edit[]): Project {
     validateProject(project);
     check(Array.isArray(edits) && edits.length > 0 && edits.length <= 512, 'batch');
     finiteJson(edits);
     const next = structuredClone(project);
+    let remainingCorners = 1_000_000;
     for (const step of structuredClone(edits) as readonly Edit[]) {
         id(step.id);
         switch (step.op) {
@@ -167,38 +187,40 @@ export function editProject(project: Project, edits: readonly Edit[]): Project {
             case 'cage':
                 applyCageEdit(next, step);
                 break;
+            case 'stroke':
+            case 'removeStroke': {
+                const texture = reference(step.id, next.textures, 'texture');
+                const stack = (texture.strokes ??= []);
+                updateStack(stack, step, 'stroke', step.op === 'removeStroke');
+                if (!stack.length) delete texture.strokes;
+                break;
+            }
+            case 'shapeCage':
             case 'cutLoop':
             case 'extendQuads': {
                 const mesh = reference(step.id, next.meshes, 'mesh');
                 check(mesh.kind === 'cage', 'control cage');
-                checkCagePaint(next, step.id);
-                next.meshes[step.id] = applyCageTopologyEdit(mesh, step);
+                // Each of these operations visits the whole net, even when
+                // the edit only names one edge or point.
+                check(
+                    Array.isArray(mesh.quads) && mesh.quads.length <= remainingCorners,
+                    'cage batch budget'
+                );
+                remainingCorners -= mesh.quads.length;
+                if (step.op === 'shapeCage') next.meshes[step.id] = applyCageTransform(mesh, step);
+                else {
+                    checkCagePaint(next, step.id);
+                    next.meshes[step.id] = applyCageTopologyEdit(mesh, step);
+                }
                 break;
             }
             case 'modifier':
             case 'removeModifier': {
-                only(
-                    step,
-                    step.op === 'modifier' ? 'op id index value' : 'op id index',
-                    'modifier edit'
-                );
                 const mesh = reference(step.id, next.meshes, 'mesh');
                 check(mesh.kind !== 'solid', 'edit the operand of a solid');
                 const stack = (mesh.modifiers ??= []);
-                const index = step.index;
-                if (index !== undefined)
-                    check(
-                        Number.isInteger(index) && index >= 0 && index < stack.length,
-                        'modifier index'
-                    );
-                if (step.op === 'removeModifier') {
-                    check(index !== undefined, 'modifier index');
-                    stack.splice(index, 1);
-                    if (!stack.length) delete mesh.modifiers;
-                } else {
-                    check(step.value, 'modifier value');
-                    stack[index ?? stack.length] = step.value;
-                }
+                updateStack(stack, step, 'modifier', step.op === 'removeModifier');
+                if (!stack.length) delete mesh.modifiers;
                 break;
             }
             case 'enter':

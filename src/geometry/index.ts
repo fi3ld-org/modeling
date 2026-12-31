@@ -27,6 +27,7 @@ export type {
 } from './types.ts';
 export { MAX_TRIANGLES, MAX_VERTICES } from './validation.ts';
 export { applyCageTopologyEdit } from './cageEdit.ts';
+export { applyCageTransform, type CageTransformEdit } from './cageTransform.ts';
 export { inspectMesh } from './inspect.ts';
 export { pickMesh } from './pick.ts';
 export { inspectTopology, prepareTopology } from './query.ts';

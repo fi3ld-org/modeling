@@ -138,6 +138,13 @@ convex outline. Use `inspectCage` to identify the new side walls and points.
 Remove paint and modifiers that select derived surface elements before a
 change to topology. Reapply them against the resulting mesh.
 
+Use `{op:'shapeCage',id:'panel',points:[2,3],move:[0,0.12,0],radius:0.6}`
+to change a region proportionally. Influence follows the shortest paths
+along the edges. Without a radius only the selected controls move. A
+batch of shape, cut and extension operations can visit up to one million
+input quad corners. See [control cages](src/geometry/README.md#control-cages)
+for pivot, scale, rotation and falloff.
+
 To let Godot draw a simpler mesh at a distance, apply
 `{op: 'levels', id: 'hoop', value: [{ratio: 0.5, error: 0.01}, {ratio: 0.25, error: 0.03}]}`.
 Supply one to four decreasing triangle fractions and nondecreasing relative
@@ -147,6 +154,44 @@ Check the actual counts, estimated errors and local distance thresholds in
 `compiled.meshes.hoop.levels`, and the reasons for any `skippedLevels`.
 Picking, editing, physics and GLB export keep the full mesh. `removeLevels`
 clears the requests for that mesh.
+
+## Paint a texture
+
+Set a material's `texture` to the name of a procedural map. A map with two
+equal colors gives a plain base. For a point selected on the model, use
+`surfaceAtHit(compiled, hit)` with a Godot hit containing `mesh`, `triangle`,
+`localPoint` and the material name. A posed hit supplies the triangle weights
+from the deformed surface. The lookup uses that exact triangle, even on a
+UV seam. It returns mesh UVs and, on a textured surface, `textureUV` after
+the material scale and repeat. The unfiltered `texel.color` is the stored
+color before lighting or multiplication by the material.
+
+```ts
+const marked = editProject(project, [
+    {op:'put',collection:'textures',id:'cloth',value:{
+        kind:'grain',colors:['#122036','#182942'], size:256
+    }},
+    {op:'stroke',id:'cloth',value:{
+        points:[[0.24,0.60],[0.44,0.51],[0.65,0.60]],
+        radius:0.022,color:'#f1875a',softness:0.2
+    }}
+])
+const original = editProject(marked, [{op:'removeStroke',id:'cloth',index:0}])
+```
+
+Coordinates run from zero to one, with the origin at top left. A single
+point draws a dot. To close a line repeat its first point. Set `wrap:true`
+for a short path across a repeat boundary. Overlapping charts and shared
+instances show the same paint. A stroke applies once even at a crossing.
+Give it a color or use `erase:true` to recover the original procedural map.
+Supply an `index` to replace a stroke. Removing the last one restores the
+unpainted map. The model file stores paths. Godot and GLB use the same
+compiled pixels.
+
+The radius is positive and at most 0.5 UV units. Opacity and softness
+range from zero to one, with defaults of one and zero. Use up to 256 points
+per path, 128 strokes and 2,048 segments per texture. The compiler budgets
+four million texel visits per document across the raster and blend passes.
 
 ## Animation and play
 
@@ -264,6 +309,14 @@ pose and visible descendants from the given direction, then restores
 the camera. A `turntable` of 2 to 8 samples uses the same scale for every
 angle. In a single frame, `pixels:[[0.4,0.6],[0.8,0.2]]` returns the ordered
 nearest triangle hits on the same pose.
+
+Compare two to eight authored views with
+`shots:[{scene:'morning',fit:{node:'boat'}},{scene:'night',time:4,pixel:[0.5,0.5]}]`.
+Specify a scene in every view. Time defaults to zero. A view can include
+a fit or camera position and target, a pixel and up to eight named nodes.
+The sheet shares one pass (beauty, clay, normals or depth), encoding and
+width. Read `sheet.poses` in row order. Playback stays paused at the last
+requested scene and time with its original camera.
 
 The public compiler rejects unknown keys, non-finite numbers, dangling references,
 cycles, unsafe dimensions and excessive expanded geometry. Keep geometry recipes

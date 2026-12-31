@@ -1,9 +1,10 @@
 extends RefCounted
 
-# One bounded viewport image for one pose, a timeline, an orbit or a replay. Resize each
+# One bounded image for a pose, timeline, orbit, replay or shot list. Resize each
 # tile before moving to the next pose, so only one full render is ever retained.
 const Observation=preload("res://observation.gd")
 const Framing=preload("res://framing.gd")
+const Take=preload("res://take.gd")
 const MAX_BYTES:=1572864
 
 class Sheet:
@@ -16,6 +17,29 @@ class Sheet:
 
     func _init(count:int)->void:
         total=count
+
+# Validate all shots before entering even the first scene. A fit's actual
+# visibility and drawable geometry are only known at its evaluated pose.
+static func valid_shots(stage,command:Dictionary)->bool:
+    if command.get("op")!="frame" or not stage.pack.has("scenes"):return false
+    for key in command:
+        if key not in ["op","id","shots","width","encoding","pass","span"]:return false
+    if not Take.valid_frame(command):return false
+    if command.has("span") and command.get("pass")!="depth":return false
+    var shots=command.get("shots")
+    if not shots is Array or shots.size()<2 or shots.size()>8:return false
+    for shot in shots:
+        if not shot is Dictionary or not shot.get("scene") is String:return false
+        if not stage.pack.scenes.has(shot.scene):return false
+        for key in shot:
+            if key not in ["scene","time","fit","position","target","pixel","nodes"]:return false
+        if not Take.valid_frame(shot):return false
+        if shot.has("fit") and (shot.has("position") or not Framing.valid_fit(shot.fit)):return false
+        var nodes=shot.get("nodes",[])
+        if not nodes is Array or nodes.size()>8:return false
+        for name in nodes:
+            if not Framing.valid_path(name):return false
+    return true
 
 static func layout(size:Vector2i,total:int)->Vector2i:
     var best:=Vector2i.ONE
@@ -89,10 +113,15 @@ static func collect(sheet:Sheet,stage,command:Dictionary,shot:Image,tick:=-1)->b
     if sheet.tile!=sheet.size:shot.resize(sheet.tile.x,sheet.tile.y,Image.INTERPOLATE_LANCZOS)
     sheet.images.append(shot)
     if sheet.total>1:
-        var sample:=pose(stage,command.get("nodes",[]))
+        var view:Dictionary=command.shots[sheet.poses.size()] if command.has("shots") else command
+        var sample:=pose(stage,view.get("nodes",[]))
         if tick>=0:
             sample.tick=tick
             sample.scene=stage.scene_id
+        elif command.has("shots"):
+            sample.scene=stage.scene_id
+            if view.has("nodes"):sample.nodes=view.nodes
+            if view.has("pixel"):sample.hit=Observation.pick(stage,view.pixel)
         sheet.poses.append(sample)
     return true
 
@@ -104,14 +133,46 @@ static func finish(sheet:Sheet,command:Dictionary,state:Dictionary)->Dictionary:
     if sheet.total>1:
         var final_size:=sheet.images[0].get_size()
         state.sheet={"columns":sheet.grid.x,"rows":sheet.grid.y,"tile":[final_size.x,final_size.y],
-            "nodes":command.get("nodes",[]),"poses":sheet.poses}
+            "poses":sheet.poses}
+        if not command.has("shots"):state.sheet.nodes=command.get("nodes",[])
     if state.passName=="mask":
         if sheet.total==1:state.silhouette=Observation.silhouette(sheet.images[0])
         else:
             for i in sheet.total:sheet.poses[i].silhouette=Observation.silhouette(sheet.images[i])
     return state
 
+static func shot_list(stage,command:Dictionary)->Dictionary:
+    var sheet:=Sheet.new(command.shots.size())
+    for i in sheet.total:
+        var view:Dictionary=command.shots[i]
+        # Always reset the first scene, including live physics and cues. A
+        # consecutive view of the same frozen scene needs only a new pose.
+        if i==0 or stage.scene_id!=view.scene:stage.enter(view.scene,false)
+        var time:=float(view.get("time",0))
+        if stage.elapsed!=time:stage.set_clock(time)
+        var framing:Framing
+        if view.has("fit"):
+            framing=Framing.new()
+            if not framing.apply(stage,view.fit,1):
+                return {"error":"Shot %d. %s"%[i+1,framing.reason]}
+        elif view.has("position"):
+            framing=Framing.new()
+            framing.save(stage)
+            stage.face(stage.Geometry.vec(view.position),stage.Geometry.vec(view.target))
+        var overrides:=begin_pass(stage,command)
+        await RenderingServer.frame_post_draw
+        var image:Image=stage.viewport_image()
+        Observation.end_pass(overrides)
+        var captured:=collect(sheet,stage,command,image)
+        if framing:
+            if captured and view.has("fit"):sheet.poses.back().fit=framing.result
+            framing.restore(stage)
+        if not captured:return {"error":"Viewport unavailable or resized. Request a new frame."}
+    var last:Dictionary=command.shots.back()
+    return finish(sheet,command,Observation.snapshot(stage,last.get("nodes",[])))
+
 static func take(stage,command:Dictionary)->Dictionary:
+    if command.has("shots"):return await shot_list(stage,command)
     var times:Array=command.get("times",[])
     var orbit:=int(command.get("turntable",0))
     var total:=maxi(1,maxi(times.size(),orbit))
@@ -121,7 +182,7 @@ static func take(stage,command:Dictionary)->Dictionary:
     if command.has("fit"):
         framing=Framing.new()
         if not framing.apply(stage,command.fit,total):
-            return {"error":"Choose a visible node with drawable geometry."}
+            return {"error":framing.reason}
     var eye:=camera.position
     var target:Vector3=stage.pivot
     var state:={}

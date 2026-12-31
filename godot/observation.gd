@@ -131,6 +131,7 @@ static func picks(stage,pixels:Array)->Array:
             var result:={"node":key,"mesh":part.mesh,"triangle":hit.face_index,
                 "distance":distance,"point":array(point),"normal":array(normal),
                 "localPoint":array(hit.position),"localOrigin":array(start),"localDirection":array(ray)}
+            if part.has("material"):result.material=part.material
             if deform:deform.source_point(hit,result)
             hits[i]=result
     return hits

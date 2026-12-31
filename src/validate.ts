@@ -11,6 +11,7 @@ import {
     vector,
 } from './checks.ts';
 import { estimateMesh } from './geometry/index.ts';
+import { INK_BUDGET, validateInk } from './ink.ts';
 import { validateLevels } from './levels.ts';
 import { validateRig } from './rig.ts';
 import { validateSkin } from './skin.ts';
@@ -440,9 +441,10 @@ export function validateProject(input: unknown): asserts input is Project {
         }
     }
     let texels = 0;
+    let ink = 0;
     for (const name of dictionary(p.textures, 64, 'textures')) {
         const t = p.textures[name];
-        only(t, 'kind colors seed frequency size', 'texture');
+        only(t, 'kind colors seed frequency size strokes', 'texture');
         check(
             ['grain', 'ridges', 'tiles', 'marble', 'clouds'].includes(t.kind),
             'texture generator'
@@ -453,6 +455,10 @@ export function validateProject(input: unknown): asserts input is Project {
         check([32, 64, 128, 256, 512].includes(t.size ?? 128), 'texture size');
         texels += (t.size ?? 128) ** 2;
         check(texels <= 2097152, 'texture budget');
+        if (t.strokes !== undefined) {
+            ink += validateInk(t.strokes, t.size ?? 128);
+            check(ink <= INK_BUDGET, 'texture stroke budget');
+        }
     }
     for (const name of dictionary(p.materials, 256, 'materials')) material(p.materials[name], p);
     for (const name of dictionary(p.clips, 128, 'clips')) {

@@ -103,6 +103,48 @@ unit square per face. Bilinear interpolation refines each chart independently. U
 retain smooth normals across uncreased edges. A sharp edge can have continuous UVs. Controls
 remain shared across all of these render copies.
 
+### Shaping controls by distance along edges
+
+`applyCageTransform(cage, edit)` reshapes a cage in local coordinates. For the folded
+`sheet` above, this bends the outer edge, moves the crease slightly and leaves the
+opposite edge fixed.
+
+```ts
+import { applyCageTransform } from '@fi3ld-org/modeling/geometry';
+
+const bent = applyCageTransform(sheet, {
+    op: 'shapeCage',
+    id: 'sheet',
+    points: [2, 5],
+    pivot: [1, 0.5, 0],
+    rotation: [0, -0.2, 0],
+    move: [0, 0, 0.2],
+    radius: 2,
+});
+const bentMesh = buildMesh(bent);
+```
+
+Choose 1 to 256 unique control IDs in `points`. Without a `radius`, only those controls
+move. With a radius, the distance to the nearest selected control follows the shortest
+path along the original cage edges, including creases. UV seams have no effect. Triangle
+diagonals, nearby folds and disconnected layers provide no shortcuts.
+
+Controls at or beyond the radius stay fixed. Inside it, set `t = 1 - distance / radius`.
+The default `falloff: 'smooth'` uses `t²(3 − 2t)`. Use `'linear'` for weight `t` or
+`'constant'` for full influence. A radius must be between 0.00001 and 10,000 local units.
+
+The pivot defaults to the mean of the selected points. Supply any combination of positive
+XYZ `scale` factors (0.0001 to 1,000), YXZ Euler `rotation` (±16π radians per axis, Z first,
+then X, then Y) and XYZ `move` (±10,000), applied in that order. The influence weight
+blends scale from unity, multiplies each angle and
+scales the displacement. A partially rotated ring follows a circular arc. For a single
+point, give an explicit pivot to change its position by rotation or scaling alone.
+
+The result is a fresh recipe. Only positions change, so control and quad IDs, creases,
+corner UVs and the modifier stack survive. The operation rejects changes with no effect at
+render precision, collapsed panels and inversions across a selection boundary. Use
+`buildMesh` after shaping to check the subdivided surface and subsequent modifiers.
+
 ### Cutting and extending controls
 
 `applyCageTopologyEdit(cage, edit)` returns a new cage. The input stays unchanged if the

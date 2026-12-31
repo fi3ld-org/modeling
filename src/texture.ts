@@ -1,4 +1,5 @@
 import type { Texture } from './types.ts';
+import { prepareInk, rgb } from './ink.ts';
 
 export function randomSource(seed: number) {
     let n = seed >>> 0;
@@ -7,16 +8,28 @@ export function randomSource(seed: number) {
         return n / 4294967296;
     };
 }
-function rgb(color: string) {
-    return [1, 3, 5].map((i) => parseInt(color.slice(i, i + 2), 16));
+
+/** Keep the generated RGB pattern as the reference for every eraser. */
+export function texturePixels(t: Texture) {
+    const size = t.size ?? 128;
+    const ink = t.strokes !== undefined ? prepareInk(t.strokes, size) : undefined;
+    const base = pattern(t, size);
+    return { size, data: ink ? ink.paint(base) : base };
 }
 
 /** Periodic value noise. Both coordinates wrap, including fractional octave boundaries. */
-export function texturePixels(t: Texture) {
-    const size = t.size ?? 128;
-    const random = randomSource(t.seed ?? 1);
+function pattern(t: Texture, size: number) {
     const data = new Uint8Array(size * size * 3);
     const [a, b] = t.colors.map(rgb);
+    if (t.colors[0] === t.colors[1]) {
+        for (let i = 0; i < data.length; i += 3) {
+            data[i] = a[0];
+            data[i + 1] = a[1];
+            data[i + 2] = a[2];
+        }
+        return data;
+    }
+    const random = randomSource(t.seed ?? 1);
     const grids = [4, 8, 16, 32, 64].map((n) => ({
         n,
         grid: Float32Array.from({ length: n * n }, random),
@@ -56,5 +69,5 @@ export function texturePixels(t: Texture) {
                       : noise;
         for (let c = 0; c < 3; c++) data[i * 3 + c] = Math.round(a[c] + w * (b[c] - a[c]));
     }
-    return { size, data };
+    return data;
 }

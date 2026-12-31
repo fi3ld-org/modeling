@@ -8,7 +8,7 @@ const Take=preload("res://take.gd")
 # schedule before compose() changes the active scene or the camera.
 static func valid(command:Dictionary,controls:Take=null)->bool:
     if command.get("op")!="frame":return false
-    for key in ["time","times","turntable","pixel","pixels","fit","topology"]:
+    for key in ["time","times","turntable","shots","pixel","pixels","fit","topology"]:
         if command.has(key):return false
     if not controls:
         controls=Take.new()

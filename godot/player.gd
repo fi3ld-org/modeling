@@ -150,7 +150,7 @@ func open_data(command:Dictionary)->bool:
 
 func compose(command:Dictionary)->bool:
     if command.has("scene") and not pack.scenes.has(command.scene):return false
-    if command.has("scene") or command.has("time") or command.has("times"):clear_controls()
+    if command.has("scene") or command.has("time") or command.has("times") or command.has("shots"):clear_controls()
     if command.has("scene"):enter(command.scene,false)
     if command.has("time"):
         running(false)
@@ -192,7 +192,7 @@ func capture_tick()->void:
     elif remaining==0:finish_replay()
 
 func frame(command:Dictionary)->void:
-    var resume:=play and not command.has("times")
+    var resume:=play and not command.has("times") and not command.has("shots")
     running(false)
     var state:=await Capture.take(self,command)
     if trace.size():state.samples=trace.duplicate()
@@ -205,6 +205,9 @@ func handle(command:Dictionary)->void:
     busy=true
     var op:String=command.op
     var input:Take
+    if command.has("shots") and (op!="frame" or not Capture.valid_shots(self,command)):
+        answer(command,{"error":"Use 2 to 8 valid scene views with a common frame format."})
+        return
     if op=="step" or command.has("take") or command.has("sequence"):
         input=Take.new()
         if not input.bind(command,pack.get("takes",{})):
