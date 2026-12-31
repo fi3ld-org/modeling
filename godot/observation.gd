@@ -57,13 +57,52 @@ static func info(stage,key:String)->Dictionary:
         item.sleeping=target.sleeping
     return item
 
+# Hit the evaluated triangle buffers, including GPU-instanced leaves. This
+# samples geometry, independent of collision shapes, opacity and vertex shaders.
+static func pick(stage,pixel:Array)->Dictionary:
+    var camera:Camera3D=stage.camera
+    var size:=camera.get_viewport().get_visible_rect().size
+    var screen:=Vector2(pixel[0],pixel[1])*size
+    var origin:=camera.project_ray_origin(screen)
+    var direction:=camera.project_ray_normal(screen)
+    var nearest:=INF
+    var result:={}
+    for key in stage.spec:
+        var part:Dictionary=stage.spec[key]
+        if not part.has("mesh"):continue
+        var item:Node3D=stage.parts.get(key,stage.parts.get(part.get("parent",""),stage.container))
+        if not item.is_visible_in_tree():continue
+        var transform:Transform3D=stage.transform_for(key)
+        if absf(transform.basis.determinant())<1.0e-15:continue
+        var local:=transform.affine_inverse()
+        var start:=local*origin
+        var ray:=(local.basis*direction).normalized()
+        var mesh:Mesh=stage.meshes[part.mesh]
+        if mesh.get_aabb().grow(0.00001).intersects_ray(start,ray)==null:continue
+        if not stage.pickers.has(part.mesh):
+            stage.pickers[part.mesh]=mesh.generate_triangle_mesh()
+        var picker:TriangleMesh=stage.pickers[part.mesh]
+        if not picker:continue
+        var hit:=picker.intersect_ray(start,ray)
+        if hit.is_empty():continue
+        var point:Vector3=transform*hit.position
+        var distance:=point.distance_to(origin)
+        var depth:float=-camera.global_basis.z.dot(point-camera.global_position)
+        if distance>=nearest or depth<camera.near or depth>camera.far:continue
+        nearest=distance
+        var normal:Vector3=(local.basis.transposed()*hit.normal).normalized()
+        result={"node":key,"mesh":part.mesh,"triangle":hit.face_index,
+            "distance":distance,"point":array(point),"normal":array(normal),
+            "localPoint":array(hit.position),"localOrigin":array(start),"localDirection":array(ray)}
+    return result
+
 static func snapshot(stage, requested:Array)->Dictionary:
     var camera:Camera3D=stage.camera
     var size:=camera.get_viewport().get_visible_rect().size
     var ms:Array=stage.frame_ms.duplicate()
     ms.sort()
     var data:={"scene":stage.scene_id,"time":stage.elapsed,"playing":stage.play,
-        "parts":stage.spec.size(),"meshes":stage.meshes.size(),"batches":stage.batches,"completed":stage.finished,
+        "reused":stage.reused,"parts":stage.spec.size(),"meshes":stage.meshes.size(),"batches":stage.batches,"completed":stage.finished,
         "triggers":stage.triggered,"history":stage.last_scenes,"contacts":stage.contact_log,
         "camera":{"position":array(camera.position),"target":array(stage.pivot),"viewport":[size.x,size.y],"fov":camera.fov},
         "render":{"fps":Engine.get_frames_per_second(),"drawCalls":Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME),

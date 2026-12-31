@@ -6,7 +6,10 @@ const Controller=preload("res://controller.gd")
 var camera:=Camera3D.new()
 var parts:={}
 var meshes:={}
+var pickers:={}
 var styles:={}
+var maps:={}
+var reused:={}
 var water:=[]
 var stage:Dictionary
 var container:Node3D
@@ -36,19 +39,44 @@ func _ready()->void:
     camera.far=4500.0
     camera.near=0.07
 
-func load_data(data:Dictionary)->void:
-    pack=data
-    meshes.clear()
+# A null buffer refers only to the same resource in the last acknowledged
+# project on this player. An omitted key removes it. Reject stale deltas before
+# replacing the visible scene and keep no extra copy of the binary payload.
+func load_data(data:Dictionary)->bool:
+    var geometry:={}
+    var textures:={}
+    var old_meshes:=0
+    var old_textures:=0
+    for key in data.meshes:
+        if data.meshes[key]==null:
+            if not meshes.has(key):return false
+            geometry[key]=meshes[key]
+            old_meshes+=1
+        else:geometry[key]=Geometry.build(data.meshes[key])
+    for key in data.textures:
+        if data.textures[key]==null:
+            if not maps.has(key):return false
+            textures[key]=maps[key]
+            old_textures+=1
+        else:textures[key]=Materials.make_texture(data.textures[key])
+    for key in data.scenes:
+        for field in ["nodes","channels"]:
+            if data.scenes[key][field]!=null:continue
+            if not pack.get("scenes",{}).has(key):return false
+            data.scenes[key][field]=pack.scenes[key][field]
+    pack={"entry":data.entry,"scenes":data.scenes,"materials":data.materials}
+    pickers.clear()
+    meshes=geometry
+    maps=textures
+    reused={"meshes":old_meshes,"textures":old_textures}
     styles.clear()
     water.clear()
-    var maps:={}
-    for key in data.meshes: meshes[key]=Geometry.build(data.meshes[key])
-    for key in data.textures: maps[key]=Materials.make_texture(data.textures[key])
     for key in data.materials:
         var mat:=Materials.build(data.materials[key],maps)
         styles[key]=mat
         if mat is ShaderMaterial:water.append(mat)
     last_scenes.clear()
+    return true
 
 func draw_batch(parent:Node3D,group:Array)->void:
     var representative:Dictionary=group[0]
@@ -96,6 +124,9 @@ func enter(key:String,animate:bool)->void:
     var batches_by_parent:={}
     var parents:={}
     var animated:={}
+    for cue in stage.get("cues",{}).values():
+        for id in cue.get("activate",[]):
+            started[id]=-1.0
     for channel in stage.channels:
         if not animated.has(channel.node):animated[channel.node]={}
         animated[channel.node][channel.property]=true
@@ -126,6 +157,11 @@ func enter(key:String,animate:bool)->void:
     if stage.has("game"):
         game=Controller.new()
         game.bind(container,stage.game,parts[stage.game.player],gravity)
+        if stage.game.has("water"):
+            var mat:String=spec[stage.game.water].material
+            game.surface=pack.materials[mat].water
+            game.ocean=styles[mat]
+            game.float_on_water(0.0,game.subject.rotation.y,0.0,0.0)
     var c:Dictionary=stage.camera
     cam={"position":Geometry.vec(c.position),"target":Geometry.vec(c.target)}
     if c.has("orthographic"):camera.set_orthogonal(c.orthographic,0.07,4500)
@@ -180,6 +216,9 @@ func orbit(delta:Vector2,zoom:float)->void:
 
 func set_clock(value:float)->void:
     elapsed=value
+    if game and game.ocean:
+        game.subject.position=game.actor.position
+        game.float_on_water(value,game.subject.rotation.y,0.0,0.0)
     pose()
     track_camera(0)
 
@@ -204,7 +243,8 @@ func check_cues(action:bool,jump:bool)->void:
         if elapsed+0.000001<cue.get("at",0):continue
         if cue.get("key","")=="action" and not action:continue
         if cue.get("key","")=="jump" and not jump:continue
-        if not cue.get("after",[]).all(func(k):return triggered.has(k)):continue
+        var delay:float=cue.get("delay",0.0)
+        if not cue.get("after",[]).all(func(k):return triggered.has(k) and elapsed+0.000001>=triggered[k]+delay):continue
         if cue.has("near") and game.subject.global_position.distance_to(parts[cue.near].global_position)>cue.get("radius",2.0):continue
         triggered[key]=elapsed
         for id in cue.get("show",[]):parts[id].visible=true

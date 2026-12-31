@@ -16,9 +16,13 @@ commands in its root.
 ```sh
 pnpm install --frozen-lockfile
 pnpm test
+node scripts/measure.mjs
 node scripts/scene.mjs modeling --file camera.simulation --glb camera.glb
 node scripts/scene.mjs simulation --scene orbit --glb orbit.glb
 ```
+
+The measurement script moves one camera in each example, checks that the incremental
+message restores the exact full project and reports the byte counts.
 
 Files are written only to new paths. Open the GLB with a glTF 2.0 viewer. Keep the
 Simulation file for editing. To see the live examples, put Godot 4.7.2 on PATH as
@@ -69,18 +73,30 @@ default forward direction is negative Z. Instances and clip targets use stable
 names. Repeated parts use zero-based suffixes such as `petal@3`. Slashes separate
 instances from their children in the compiled scene.
 
+Inspect the [modeling recipes and modifiers](src/geometry/README.md) to choose
+a tool. `pickMesh(mesh, origin, direction)` returns a local hit or null. Use
+`{op: "modifier", id: "hull", value: {kind: "loop", levels: 1}}` in an edit batch
+to append a modifier. Supply `index` to replace an existing one. Remove a step
+with `{op: "removeModifier", id: "hull", index: 0}`. All indices start at zero.
+
 A model can instance another model. A scene adds a camera, lights, optional
 environment, a controller and named cues. A cue can combine time, proximity,
 an input and dependencies on earlier cues. It can reveal a hidden part, start
-a motion, mark the scene complete or change scenes. Every reference stays in
-the document. Rigid bodies, procedural effects, controller state and transitions
+a motion, mark the scene complete or change scenes. Use `after` with `delay` for relative timing. The
+`activate` list holds named tracks at their first pose until the cue fires.
+For a boat, give `game.water` the ID of an unrotated water plane. Start the
+boat at its waterline. The controller samples the displaced waves at four points.
+Every reference stays in the document. Rigid bodies, procedural effects, controller state and transitions
 are evaluated in Godot. A GLB preserves the supported scene and keyed animation
 subset. Use the player to check actual collisions, timing and gameplay.
 
 The public compiler rejects unknown keys, non-finite numbers, dangling references,
 cycles, unsafe dimensions and excessive expanded geometry. Keep geometry recipes
 small. `packProject` produces derived buffers for the player, with winding adjusted
-to Godot. Feed it compiled data from a validated project. Never treat arbitrary
+to Godot. With a second argument, the exact previously acknowledged compiled
+project, unchanged meshes, textures, expanded node lists and animation tracks can be
+null to reuse the player's resources. A dropped key deletes a resource. Use complete buffers after any
+unconfirmed delivery or player restart. Feed it compiled data from a validated project. Never treat arbitrary
 archives, Godot scripts or packed renderer data as editable documents.
 
 ## License and dependencies

@@ -1,0 +1,86 @@
+import { edgeKey, offset } from './math.ts';
+import { vertex, weldForShading } from './surface.ts';
+import { previous, setPoints, topology, verifyTopology } from './topology.ts';
+import type { Topology } from './topology.ts';
+import type { Point3 } from './types.ts';
+import type { Surface } from './surface.ts';
+
+/** Use Loop's original valence-dependent even stencil and the cubic boundary mask. */
+function even(t: Topology, index: number): Point3 {
+    const border = t.border[index].length > 0;
+    const ring = border ? t.border[index] : t.adjacent[index];
+    const n = ring.length;
+    const beta = border ? 1 / 8 : (5 / 8 - (3 / 8 + Math.cos((2 * Math.PI) / n) / 4) ** 2) / n;
+    const sum: Point3 = [0, 0, 0];
+    for (const id of ring) {
+        const p = t.points[id];
+        for (let k = 0; k < 3; k++) sum[k] += p[k];
+    }
+    const p = t.points[index];
+    for (let k = 0; k < 3; k++) sum[k] = p[k] * (1 - n * beta) + sum[k] * beta;
+    return sum;
+}
+
+/** Opposite corners contribute one eighth each only on an interior edge. */
+function odd(t: Topology, i: number, a: number, b: number): Point3 {
+    const sum = offset(t.points[t.ids[a]], t.points[t.ids[b]]);
+    const j = t.twin[i];
+    if (j === -1) return offset([0, 0, 0], sum, 0.5);
+    const across = offset(t.points[t.corners[previous(i)]], t.points[t.corners[previous(j)]]);
+    return offset(offset([0, 0, 0], sum, 3 / 8), across, 1 / 8);
+}
+
+/** Split a render edge once per UV island. Loop samples all stencils before moving old vertices. */
+export function subdivide(out: Surface, loop: boolean) {
+    const t = loop ? topology(out) : undefined;
+    const { indices, positions, uvs, seams } = out;
+    const cache = new Map<number, number>();
+    const shared = new Map<number, number>();
+    function midpoint(a: number, b: number, edge: number): number {
+        const key = edgeKey(a, b);
+        const existing = cache.get(key);
+        if (existing !== undefined) return existing;
+        const p = 3 * a,
+            q = 3 * b;
+        const index = vertex(
+            out,
+            t
+                ? odd(t, edge, a, b)
+                : [
+                      (positions[p] + positions[q]) / 2,
+                      (positions[p + 1] + positions[q + 1]) / 2,
+                      (positions[p + 2] + positions[q + 2]) / 2,
+                  ],
+            (uvs[2 * a] + uvs[2 * b]) / 2,
+            (uvs[2 * a + 1] + uvs[2 * b + 1]) / 2
+        );
+        cache.set(key, index);
+        if (!t) {
+            const seam = edgeKey(seams.get(a) ?? a, seams.get(b) ?? b);
+            const first = shared.get(seam);
+            if (first === undefined) shared.set(seam, index);
+            else seams.set(index, first);
+        }
+        return index;
+    }
+    out.indices = [];
+    for (let i = 0; i < indices.length; i += 3) {
+        const a = indices[i],
+            b = indices[i + 1],
+            c = indices[i + 2];
+        const ab = midpoint(a, b, i),
+            bc = midpoint(b, c, i + 1),
+            ca = midpoint(c, a, i + 2);
+        out.indices.push(a, ab, ca, ab, b, bc, ca, bc, c, ab, bc, ca);
+    }
+    if (t) {
+        setPoints(
+            out,
+            t.ids,
+            t.points.map((_, i) => even(t, i))
+        );
+        const edges = (indices.length + t.boundary.length) / 2;
+        verifyTopology(out, t.points.length + edges, 2 * t.boundary.length);
+        out.seams = weldForShading(out);
+    }
+}

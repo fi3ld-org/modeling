@@ -9,6 +9,18 @@ export type Section = [
     offsetY?: number,
 ];
 
+/** A local brush stamp. A stroke's center is also the origin of its flattening plane. */
+export type Brush = {
+    center: Point3;
+    radius: number;
+    falloff?: 'smooth' | 'linear' | 'constant';
+} & (
+    | { mode: 'inflate'; amount: number }
+    | { mode: 'drag'; delta: Point3 }
+    | { mode: 'smooth'; strength: number }
+    | { mode: 'flatten'; normal: Point3; strength?: number }
+);
+
 /** Angles are in radians. Modifiers apply in order to the previous result. */
 export type Modifier =
     | { kind: 'twist'; angle: number; axis?: Axis }
@@ -16,6 +28,10 @@ export type Modifier =
     | { kind: 'bend'; angle: number; axis?: Axis; towards?: Axis }
     | { kind: 'mirror'; axis: Axis }
     | { kind: 'subdivide'; levels: number }
+    | { kind: 'loop'; levels: number }
+    | { kind: 'sculpt'; strokes: Brush[]; symmetry?: Axis }
+    | { kind: 'solidify'; thickness: number; offset?: number }
+    | { kind: 'extrudeRegion'; triangle: number; distance: number; inset?: number }
     | { kind: 'displace'; amplitude: number; frequency: number; seed?: number };
 
 type Shape =
@@ -46,6 +62,18 @@ export type Mesh = {
     indices: number[];
     normals: number[];
     uvs: number[];
+};
+
+/** Nearest hit in local coordinates. Triangle IDs and barycentric weights follow index order. */
+export type MeshHit = {
+    triangle: number;
+    distance: number;
+    point: Point3;
+    normal: Point3;
+    faceNormal: Point3;
+    barycentric: Point3;
+    uv: Point2;
+    frontFacing: boolean;
 };
 
 /** Upper bounds before generation. Bytes count the packed float32 and uint32 buffers. */

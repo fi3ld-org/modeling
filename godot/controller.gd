@@ -1,5 +1,8 @@
 extends RefCounted
 
+const Materials=preload("res://materials.gd")
+var surface:={}
+var ocean:ShaderMaterial
 var subject:Node3D
 var config:Dictionary
 var actor:CharacterBody3D
@@ -29,6 +32,23 @@ func bind(root:Node3D,settings:Dictionary,model:Node3D,g:float)->void:
     root.add_child(actor)
     actor.set_meta("part",settings.player)
 
+func float_on_water(time:float,heading:float,steer:float,dt:float)->void:
+    var stern:=Vector3(sin(heading),0,cos(heading))
+    var beam:=Vector3(stern.z,0,-stern.x)
+    var origin:=actor.position
+    var bow:=Materials.height_at(surface,origin-stern,time)
+    var aft:=Materials.height_at(surface,origin+stern,time)
+    var port:=Materials.height_at(surface,origin-beam*0.5,time)
+    var starboard:=Materials.height_at(surface,origin+beam*0.5,time)
+    var fraction:=1.0-exp(-dt*6.0) if dt>0 else 1.0
+    var throttle:=clampf(velocity.length()/float(config.speed),0.0,1.0)
+    subject.position.y+=0.25*(bow+aft+port+starboard)
+    subject.rotation.x=lerpf(subject.rotation.x,clampf(atan2(bow-aft,2.),-0.44,0.44),fraction)
+    var bank:=clampf(atan(starboard-port)-steer*throttle*0.23,-0.6,0.6)
+    subject.rotation.z=lerpf(subject.rotation.z,bank,fraction)
+    ocean.set_shader_parameter("vessel",Vector4(origin.x,origin.z,stern.x,stern.z))
+    ocean.set_shader_parameter("thrust",throttle)
+
 func move(dt:float,axis:Vector2,lift:float,jump:bool,camera:Camera3D,time:float)->void:
     var forward:=-subject.basis.z.normalized()
     var direction:=Vector3.ZERO
@@ -46,7 +66,7 @@ func move(dt:float,axis:Vector2,lift:float,jump:bool,camera:Camera3D,time:float)
         var yaw:=subject.rotation.y
         direction=Vector3(-sin(yaw),0,-cos(yaw))*axis.y
         if config.mode=="fly":direction.y=lift
-        if config.mode=="sail":
+        if config.mode=="sail" and surface.is_empty():
             subject.rotation.z=lerpf(subject.rotation.z,-axis.x*0.19+sin(time*2.7)*0.048,dt*5.0)
             subject.rotation.x=sin(time*2.2)*0.035
     var speed:float=config.speed
@@ -83,4 +103,6 @@ func move(dt:float,axis:Vector2,lift:float,jump:bool,camera:Camera3D,time:float)
         velocity=Vector3.ZERO
         resets+=1
     subject.position=actor.position
-    if config.mode=="sail": subject.position.y+=0.1*sin(time*1.8)
+    if config.mode=="sail":
+        if surface.is_empty():subject.position.y+=0.1*sin(time*1.8)
+        else:float_on_water(time,subject.rotation.y,axis.x,dt)

@@ -1,5 +1,5 @@
 import { bounds, cross, dot, edgeKey, offset, pointKey, position } from './math.ts';
-import { checkIndices, checkPositions, checkUvs, finite, list, measure } from './validation.ts';
+import { checkMesh, measure } from './validation.ts';
 import type { Mesh, MeshReport } from './types.ts';
 
 function disjointSets(n: number) {
@@ -28,12 +28,8 @@ function next(index: number) {
 
 /** Measure geometric topology at the precision the renderer sees, independent of UV/normal splits. */
 export function inspectMesh(mesh: Mesh): MeshReport {
-    const { positions, indices, normals, uvs } = mesh;
-    const vertices = checkPositions(positions);
-    const triangles = checkIndices(indices, vertices);
-    checkUvs(uvs, vertices);
-    list(normals, positions.length, positions.length);
-    for (const n of normals) finite(n);
+    const { vertices, triangles } = checkMesh(mesh);
+    const { positions, indices } = mesh;
 
     const points = new Map<string, number>();
     const ids = new Uint32Array(vertices);

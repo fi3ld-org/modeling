@@ -6,11 +6,17 @@ var callback
 var commands:=[]
 var pending:={}
 var remaining:=0
+var sequence:=[]
+var segment:=0
+var segment_tick:=0
+var total_ticks:=0
+var rate:=1
 var trace:=[]
 var busy:=false
 var dragging:=false
 var last_frame:=0
 var touch:={}
+var park_requested:=false
 var press_action:=false
 var press_jump:=false
 
@@ -22,21 +28,40 @@ func _ready()->void:
         bridge.modelingReady(callback)
     elif FileAccess.file_exists("res://project.json"):
         var data=JSON.parse_string(FileAccess.get_file_as_string("res://project.json"))
-        if data is Dictionary:
-            load_data(data)
+        if data is Dictionary and load_data(data):
             enter(data.entry,true)
 
 func receive(args:Array)->void:
     var command=JSON.parse_string(args[0])
-    if command is Dictionary and commands.size()<12:
+    if not command is Dictionary:return
+    if command.op=="parked":
+        park_requested=command.value
+    elif commands.size()<12:
         commands.append(command)
+    update_activity()
+
+# A retained pane keeps its game state but stops rendering and simulating.
+# A command already in flight can finish its frame before suspension.
+func update_activity()->void:
+    var suspended:=park_requested and not busy and commands.is_empty()
+    if get_tree().paused==suspended:return
+    if suspended:
+        touch.clear()
+        dragging=false
+        press_action=false
+        press_jump=false
+    last_frame=0
+    RenderingServer.render_loop_enabled=not suspended
+    get_tree().paused=suspended
 
 func answer(command:Dictionary,result:Dictionary)->void:
     if bridge:bridge.modelingReply(command.id,JSON.stringify(result))
     busy=false
+    update_activity()
 
 func respond(command:Dictionary)->void:
     var state:=Observation.snapshot(self,command.get("nodes",[]))
+    if command.has("pixel"):state.hit=Observation.pick(self,command.pixel)
     if trace.size(): state.samples=trace.duplicate()
     trace.clear()
     answer(command,state)
@@ -48,6 +73,7 @@ func frame(command:Dictionary)->void:
     var overrides:=Observation.begin_pass(self,pass_type,float(command.get("span",100)),command.get("focus",""))
     await RenderingServer.frame_post_draw
     var state:=Observation.snapshot(self,command.get("nodes",[]))
+    if command.has("pixel"):state.hit=Observation.pick(self,command.pixel)
     state.passName=pass_type
     state.frame=Observation.capture(self,int(command.get("width",1080)),command.get("encoding","jpg"),state)
     Observation.end_pass(overrides)
@@ -59,7 +85,9 @@ func handle(command:Dictionary)->void:
     busy=true
     var op:String=command.op
     if op=="load":
-        load_data(command.data)
+        if not load_data(command.data):
+            answer(command,{"error":"Missing previous geometry. Reload the complete scene."})
+            return
         enter(command.get("scene",pack.entry),command.get("play",true))
         await RenderingServer.frame_post_draw
     elif not container:
@@ -85,7 +113,18 @@ func handle(command:Dictionary)->void:
             track_camera(0)
     elif op=="step":
         pending=command
-        remaining=int(command.steps)
+        sequence=command.get("sequence",[command])
+        segment=0
+        segment_tick=0
+        total_ticks=0
+        for input in sequence:total_ticks+=int(input.steps)
+        remaining=total_ticks
+        rate=int(command.get("pace",1))
+        if rate>1:
+            # Increase both settings to retain exactly 1/60 s per physics tick.
+            Engine.max_physics_steps_per_frame=8*rate
+            Engine.physics_ticks_per_second=60*rate
+            Engine.time_scale=rate
         running(true)
         return
     elif op=="frame":
@@ -109,10 +148,15 @@ func _physics_process(dt:float)->void:
     var jump:=false
     var action:=false
     if remaining>0:
-        axis=Vector2(pending.get("right",0),pending.get("forward",0))
-        lift=float(pending.get("lift",0))
-        jump=pending.get("jump",false) and remaining==int(pending.steps)
-        action=pending.get("action",false) and remaining==int(pending.steps)
+        var input:Dictionary=sequence[segment]
+        axis=Vector2(input.get("right",0),input.get("forward",0))
+        lift=float(input.get("lift",0))
+        jump=input.get("jump",false) and segment_tick==0
+        action=input.get("action",false) and segment_tick==0
+        segment_tick+=1
+        if segment_tick==int(input.steps):
+            segment+=1
+            segment_tick=0
     else:
         axis.x=int(Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT))-int(Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT))
         axis.y=int(Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP))-int(Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN))
@@ -127,8 +171,8 @@ func _physics_process(dt:float)->void:
     if remaining>0:
         remaining-=1
         var every:=int(pending.get("sampleEvery",0))
-        if every>0 and (remaining==0 or (int(pending.steps)-remaining)%every==0) and trace.size()<64:
-            var sample:={"time":elapsed,"scene":scene_id}
+        if every>0 and (remaining==0 or ((total_ticks-remaining)%every==0 and trace.size()<63)):
+            var sample:={"tick":total_ticks-remaining,"time":elapsed,"scene":scene_id}
             var tracks:={}
             for key in pending.get("nodes",[]).slice(0,8):
                 if spec.has(key):tracks[key]=Observation.array(transform_for(key).origin)
@@ -136,6 +180,11 @@ func _physics_process(dt:float)->void:
             if game:sample.player=Observation.array(game.subject.position)
             trace.append(sample)
         if remaining==0:
+            if rate>1:
+                Engine.time_scale=1.0
+                Engine.physics_ticks_per_second=60
+                Engine.max_physics_steps_per_frame=8
+            sequence=[]
             running(false)
             var reply:=pending
             pending={}

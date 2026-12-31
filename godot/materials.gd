@@ -12,6 +12,8 @@ uniform float frequency;
 uniform float rate;
 uniform float clock;
 uniform vec3 sunlight;
+uniform vec4 vessel;
+uniform float thrust;
 uniform vec3 sky : source_color;
 varying vec3 world;
 varying float swell;
@@ -44,7 +46,17 @@ void fragment() {
     float crest=smoothstep(.72,.86,swell+.18*fine);
     vec3 water=mix(deep,shallow,clamp(.45+.44*swell+.11*fine,0.,1.));
     water=mix(water,sky,.68*rim);
-    ALBEDO=mix(water,foam,.72*crest)+foam*glint*1.7;
+    if (thrust>.001) {
+        vec2 drift=world.xz-vessel.xy;
+        float aft=dot(drift,vessel.zw);
+        float beam=abs(dot(drift,vec2(-vessel.w,vessel.z)));
+        float tail=smoothstep(-1.1,.7,aft)*(1.-smoothstep(1.,10.,aft));
+        float distance_to_wake=abs(beam-(.52+.32*aft+.09*fine));
+        float trails=1.-smoothstep(.0,.48,distance_to_wake);
+        float spray=smoothstep(.03,.6,.35+fine*.45+.22*sin(aft*9.-clock*4.));
+        crest=clamp(crest+tail*trails*thrust*spray*1.6,0.,1.);
+    }
+    ALBEDO=mix(water,foam,.8*crest)+foam*glint*1.7;
 }
 """
 
@@ -81,6 +93,17 @@ static func build(m:Dictionary,maps:Dictionary) -> Material:
     if m.get("unlit",false): mat.shading_mode=BaseMaterial3D.SHADING_MODE_UNSHADED
     if mat.albedo_color.a<1: mat.transparency=BaseMaterial3D.TRANSPARENCY_ALPHA
     return mat
+
+# Match the displaced water surface at the vessel's bow, stern and beam.
+# Keep these coefficients in step with waves() in the shader above.
+static func height_at(settings:Dictionary,point:Vector3,time:float)->float:
+    var p:=Vector2(point.x,point.z)*float(settings.frequency)
+    var t:=time*float(settings.speed)
+    var height:=0.53*sin(p.dot(Vector2(0.8,0.4))+t)
+    height+=0.26*sin(p.dot(Vector2(-0.2,1.3))-1.29*t)
+    height+=0.15*sin(p.dot(Vector2(1.63,-1.7))+1.9*t)
+    height+=0.06*cos(p.dot(Vector2(3.1,1.86))+1.78*t)
+    return float(settings.amplitude)*height
 
 static func light_scene(root:Node3D,e:Dictionary,water:Array) -> void:
     var sun:=DirectionalLight3D.new()
@@ -121,5 +144,6 @@ static func light_scene(root:Node3D,e:Dictionary,water:Array) -> void:
     world.environment=env
     root.add_child(world)
     for shader in water:
+        shader.set_shader_parameter("thrust",0.0)
         shader.set_shader_parameter("sky",horizon)
         shader.set_shader_parameter("sunlight",-axis)

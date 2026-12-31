@@ -1,4 +1,4 @@
-import type { Geometry, Point3 } from './geometry/types.ts';
+import type { Geometry, Modifier, Point3 } from './geometry/types.ts';
 
 export type Vec3 = Point3;
 export type Transform = { position?: Vec3; rotation?: Vec3; scale?: Vec3 };
@@ -104,6 +104,7 @@ export type Cue = {
     radius?: number;
     key?: 'action' | 'jump';
     after?: string[];
+    delay?: number;
     show?: string[];
     hide?: string[];
     activate?: string[];
@@ -121,6 +122,7 @@ export type Game = {
     floor?: number;
     respawn?: number;
     cameraRelative?: boolean;
+    water?: string;
 };
 export type Scene = Model & {
     camera: Camera;
@@ -144,4 +146,6 @@ export type Edit =
     | { op: 'put' | 'remove'; collection: Collection; id: string; value?: unknown }
     | { op: 'node' | 'removeNode'; scene?: string; model?: string; id: string; value?: Part }
     | { op: 'transform'; scene?: string; model?: string; id: string; value: Transform }
+    | { op: 'modifier'; id: string; index?: number; value: Modifier }
+    | { op: 'removeModifier'; id: string; index: number }
     | { op: 'enter'; id: string };

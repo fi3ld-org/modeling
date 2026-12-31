@@ -1,7 +1,11 @@
-import { bounds, edgeKey } from './math.ts';
-import { normals, vertex, weldForShading } from './surface.ts';
+import { bounds } from './math.ts';
+import { subdivide } from './refine.ts';
+import { estimateRegion, extrudeRegion } from './region.ts';
+import { brushWork, sculpt } from './sculpt.ts';
+import { solidify } from './shell.ts';
+import { normals, weldForShading } from './surface.ts';
 import type { Surface } from './surface.ts';
-import type { Axis, MeshEstimate, Modifier } from './types.ts';
+import type { Axis, Geometry, MeshEstimate, Modifier } from './types.ts';
 import {
     checkPositions,
     count,
@@ -9,6 +13,7 @@ import {
     finite,
     list,
     measure,
+    positive,
     requireValue,
 } from './validation.ts';
 
@@ -23,18 +28,71 @@ function bendAxis(axis: number, towards?: Axis): number {
     return target;
 }
 
-export function estimateModifiers(size: MeshEstimate, modifiers: Modifier[]): MeshEstimate {
+/** On an orientable manifold every boundary vertex has a single outgoing boundary edge. */
+function boundaryLimit(recipe: Geometry, size: MeshEstimate) {
+    switch (recipe.kind) {
+        case 'plane': {
+            const columns = recipe.segments ?? 1;
+            return 2 * (columns + (recipe.rings ?? columns));
+        }
+        case 'tube':
+            return recipe.closed || recipe.capped !== false ? 0 : 2 * (recipe.segments ?? 32);
+        case 'loft':
+        case 'lathe': {
+            if (recipe.capped !== false) return 0;
+            const profile = recipe.kind === 'loft' ? recipe.sections : recipe.profile;
+            const radius = recipe.kind === 'loft' ? 1 : 0;
+            const ends =
+                Number(profile[0][radius] !== 0) +
+                Number(profile[profile.length - 1][radius] !== 0);
+            return (recipe.segments ?? 32) * ends;
+        }
+        case 'mesh':
+            return Math.min(size.vertices, 3 * size.triangles);
+        default:
+            return 0;
+    }
+}
+
+export function estimateModifiers(
+    size: MeshEstimate,
+    recipe: Geometry,
+    modifiers: Modifier[]
+): MeshEstimate {
     list(modifiers, 0, 8);
+    let boundary = boundaryLimit(recipe, size);
+    let work = 0;
     for (const modifier of modifiers) {
         requireValue(modifier && typeof modifier === 'object', 'Expected a modifier');
         switch (modifier.kind) {
+            case 'loop':
             case 'subdivide':
                 fields(modifier, 'kind levels');
                 count(modifier.levels, 1, 4);
                 for (let i = 0; i < modifier.levels; i++) {
                     // There can be three previously unseen edge midpoints per face.
                     size = measure(size.vertices + 3 * size.triangles, 4 * size.triangles);
+                    boundary *= 2;
                 }
+                break;
+            case 'solidify': {
+                fields(modifier, 'kind thickness offset');
+                positive(modifier.thickness);
+                if (modifier.offset !== undefined) finite(modifier.offset, -1, 1);
+                requireValue(boundary > 0, 'Solidify requires an open boundary');
+                size = measure(2 * size.vertices + 4 * boundary, 2 * size.triangles + 2 * boundary);
+                boundary = 0;
+                break;
+            }
+            case 'extrudeRegion':
+                fields(modifier, 'kind triangle distance inset');
+                size = estimateRegion(size, modifier.triangle, modifier.distance, modifier.inset);
+                break;
+            case 'sculpt':
+                fields(modifier, 'kind strokes symmetry');
+                if (modifier.symmetry !== undefined) axisIndex(modifier.symmetry);
+                work += brushWork(modifier.strokes, size, modifier.symmetry !== undefined);
+                requireValue(work <= 8_388_608, 'Sculpt work budget exceeded');
                 break;
             case 'mirror':
                 fields(modifier, 'kind axis');
@@ -70,45 +128,6 @@ export function estimateModifiers(size: MeshEstimate, modifiers: Modifier[]): Me
         }
     }
     return size;
-}
-
-function subdivide(out: Surface) {
-    const { indices, positions, uvs, seams } = out;
-    const cache = new Map<number, number>();
-    const shared = new Map<number, number>();
-    function midpoint(a: number, b: number): number {
-        const key = edgeKey(a, b);
-        const existing = cache.get(key);
-        if (existing !== undefined) return existing;
-        const p = 3 * a,
-            q = 3 * b;
-        const index = vertex(
-            out,
-            [
-                (positions[p] + positions[q]) / 2,
-                (positions[p + 1] + positions[q + 1]) / 2,
-                (positions[p + 2] + positions[q + 2]) / 2,
-            ],
-            (uvs[2 * a] + uvs[2 * b]) / 2,
-            (uvs[2 * a + 1] + uvs[2 * b + 1]) / 2
-        );
-        cache.set(key, index);
-        const seam = edgeKey(seams.get(a) ?? a, seams.get(b) ?? b);
-        const first = shared.get(seam);
-        if (first === undefined) shared.set(seam, index);
-        else seams.set(index, first);
-        return index;
-    }
-    out.indices = [];
-    for (let i = 0; i < indices.length; i += 3) {
-        const a = indices[i],
-            b = indices[i + 1],
-            c = indices[i + 2];
-        const ab = midpoint(a, b),
-            bc = midpoint(b, c),
-            ca = midpoint(c, a);
-        out.indices.push(a, ab, ca, ab, b, bc, ca, bc, c, ab, bc, ca);
-    }
 }
 
 function fade(t: number): number {
@@ -154,10 +173,19 @@ function displace(out: Surface, amplitude: number, frequency: number, seed = 0) 
 
 export function applyModifier(out: Surface, modifier: Modifier): void {
     const { positions: p, indices } = out;
-    if (modifier.kind === 'subdivide') {
-        for (let i = 0; i < modifier.levels; i++) subdivide(out);
+    if (modifier.kind === 'subdivide' || modifier.kind === 'loop') {
+        for (let i = 0; i < modifier.levels; i++) subdivide(out, modifier.kind === 'loop');
         return;
     }
+    if (modifier.kind === 'solidify') return solidify(out, modifier.thickness, modifier.offset);
+    if (modifier.kind === 'extrudeRegion')
+        return extrudeRegion(out, modifier.triangle, modifier.distance, modifier.inset);
+    if (modifier.kind === 'sculpt')
+        return sculpt(
+            out,
+            modifier.strokes,
+            modifier.symmetry === undefined ? undefined : axisIndex(modifier.symmetry)
+        );
     if (modifier.kind === 'displace') {
         displace(out, modifier.amplitude, modifier.frequency, modifier.seed);
         return;

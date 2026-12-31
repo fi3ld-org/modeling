@@ -1,4 +1,4 @@
-import type { MeshEstimate } from './types.ts';
+import type { Mesh, MeshEstimate } from './types.ts';
 
 export const MAX_VERTICES = 65_536;
 export const MAX_TRIANGLES = 131_072;
@@ -81,4 +81,15 @@ export function checkIndices(indices: number[], vertices: number): number {
 export function checkUvs(uvs: number[], vertices: number): void {
     list(uvs, vertices * 2, vertices * 2);
     for (const v of uvs) finite(v);
+}
+
+export function checkMesh(mesh: Mesh) {
+    requireValue(mesh && typeof mesh === 'object', 'Expected a mesh');
+    const { positions, indices, normals, uvs } = mesh;
+    const vertices = checkPositions(positions);
+    const triangles = checkIndices(indices, vertices);
+    checkUvs(uvs, vertices);
+    list(normals, positions.length, positions.length);
+    for (const n of normals) finite(n);
+    return { vertices, triangles };
 }

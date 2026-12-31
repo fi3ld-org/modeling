@@ -6,9 +6,11 @@ import type { Geometry, Mesh, MeshEstimate } from './types.ts';
 export type {
     Axis,
     Bounds,
+    Brush,
     Geometry,
     Mesh,
     MeshEstimate,
+    MeshHit,
     MeshReport,
     Modifier,
     Point2,
@@ -17,11 +19,12 @@ export type {
 } from './types.ts';
 export { MAX_TRIANGLES, MAX_VERTICES } from './validation.ts';
 export { inspectMesh } from './inspect.ts';
+export { pickMesh } from './pick.ts';
 
 function plan(recipe: Geometry) {
     const { create, estimate } = planShape(recipe);
     const { modifiers = [] } = recipe;
-    return { create, modifiers, estimate: estimateModifiers(estimate, modifiers) };
+    return { create, modifiers, estimate: estimateModifiers(estimate, recipe, modifiers) };
 }
 
 /** Validate the recipe and reserve its worst-case size before allocating mesh buffers. */

@@ -52,6 +52,32 @@ export function editProject(project: Project, edits: readonly Edit[]): Project {
                 }
                 break;
             }
+            case 'modifier':
+            case 'removeModifier': {
+                only(
+                    step,
+                    step.op === 'modifier' ? 'op id index value' : 'op id index',
+                    'modifier edit'
+                );
+                const mesh = reference(step.id, next.meshes, 'mesh');
+                check(mesh.kind !== 'solid', 'edit the operand of a solid');
+                const stack = (mesh.modifiers ??= []);
+                const index = step.index;
+                if (index !== undefined)
+                    check(
+                        Number.isInteger(index) && index >= 0 && index < stack.length,
+                        'modifier index'
+                    );
+                if (step.op === 'removeModifier') {
+                    check(index !== undefined, 'modifier index');
+                    stack.splice(index, 1);
+                    if (!stack.length) delete mesh.modifiers;
+                } else {
+                    check(step.value, 'modifier value');
+                    stack[index ?? stack.length] = step.value;
+                }
+                break;
+            }
             case 'enter':
                 only(step, 'op id', 'entry');
                 next.entry = step.id;

@@ -152,3 +152,25 @@ test('deterministic multi-scene controllers, cues and seeded distribution surviv
     assert.deepEqual(a, b);
     assert.notDeepEqual(a.scenes.main.nodes[2].position, a.scenes.main.nodes[3].position);
 });
+
+test('edits a modifier stack without resending the mesh or mutating previous versions', () => {
+    const p = emptyProject();
+    p.meshes.stem = { kind: 'cylinder', height: 2, radius: 0.3 };
+    const modifier = { op: 'modifier', id: 'stem', value: { kind: 'twist', angle: 0.3 } };
+    const first = editProject(p, [modifier]);
+    const replacement = { ...modifier, index: 0, value: { kind: 'taper', factor: 0.6 } };
+    const second = editProject(first, [replacement]);
+    assert.deepEqual(first.meshes.stem.modifiers, [modifier.value]);
+    assert.deepEqual(second.meshes.stem.modifiers, [replacement.value]);
+    const remove = { op: 'removeModifier', id: 'stem', index: 0 };
+    assert.deepEqual(editProject(second, [remove]), p);
+    for (const bad of [
+        remove,
+        { ...remove, index: -1 },
+        { ...replacement, index: 0.5 },
+        { ...modifier, index: 1 },
+    ])
+        assert.throws(() => editProject(p, [bad]), /modifier index/);
+    assert.throws(() => editProject(first, [{ ...modifier, value: { kind: 'unknown' } }]));
+    assert.equal(first.meshes.stem.modifiers.length, 1);
+});

@@ -61,6 +61,19 @@ uses the current local geometry. An optional axis defaults to Y.
 
 - `subdivide` takes one to four `levels`. Each triangle becomes four, preserving the existing
   surface and interpolating UVs at shared edge midpoints.
+- `loop` takes one to four `levels` of Loop subdivision. The original points move according
+  to their valence and interior edge samples use both opposite corners. Open contours use a
+  cubic boundary rule. This rounds sharp corners, smooths split normals and keeps separate UV
+  islands. Use `subdivide` when you need the exact original planes.
+- `solidify` gives an open surface positive `thickness`. The two copies use opposite winding,
+  joined by walls around every boundary. Each connected sheet must have an open edge. Set
+  `offset` from −1 to +1. At −1 the original surface stays outside, at zero the thickness
+  straddles the original surface and at +1 the original surface stays inside. Zero is the default.
+- `extrudeRegion` selects connected coplanar faces from a zero-based `triangle` and moves the
+  cap along its face normal by signed `distance`. An optional positive `inset` shrinks the
+  cap in local length units, leaving a flat rim. See the selection example below.
+- `sculpt` evaluates up to 64 brush stamps in `strokes` in order. Optional `symmetry` reflects
+  the brush across the plane through the origin perpendicular to the selected axis.
 - `taper` scales both transverse directions linearly from one at the lower end to `factor` at
   the upper end of the selected axis.
 - `twist` rotates each slice about the center of the bounds. Its total `angle` goes from
@@ -71,6 +84,75 @@ uses the current local geometry. An optional axis defaults to Y.
 - `mirror` reflects through the origin along its required `axis` and preserves front faces.
 - `displace` moves points along welded normals using deterministic object-space value noise.
   Specify `frequency`, maximum `amplitude` and an optional signed 32-bit `seed`.
+
+## Picking a face and editing a region
+
+Pass a mesh, a local ray origin and a nonzero direction to `pickMesh`. It returns the closest
+hit on either side or `null`. Transform a world-space ray into the instance's local frame first.
+The result includes the local `point` and `distance`, interpolated `normal` and `uv`, oriented
+`faceNormal`, `frontFacing`, `triangle` and the three `barycentric` weights in index order.
+The first triangle wins an equal-distance tie along a shared edge.
+
+```ts
+import { buildMesh, inspectMesh, pickMesh, type Geometry } from '@fi3ld-org/modeling/geometry';
+
+const block: Geometry = { kind: 'box', size: [2, 2, 2], segments: 4 };
+const hit = pickMesh(buildMesh(block), [0, 5, 0], [0, -1, 0]);
+if (hit) {
+    const pocket = buildMesh({
+        ...block,
+        modifiers: [{ kind: 'extrudeRegion', triangle: hit.triangle, distance: -0.5, inset: 0.25 }],
+    });
+    console.log(inspectMesh(pocket).signedVolume); // 8 minus 1.5 × 1.5 × 0.5
+}
+```
+
+Pick on the mesh just before the new modifier. Changing earlier topology can change face IDs.
+An extrusion keeps the original faces in order and appends the side triangles. Without an inset
+the region can have holes and concave contours. Insetting requires a single convex contour
+and enough space for every edge. A zero distance makes just the inset. When cutting a recess
+into a box, use a positive inset so the walls clear the adjacent sides. The boundary limit is
+2,048 edges, with an additional limit of 2,000,000 interior point and corner pairs for an inset.
+
+## Sculpting a surface
+
+Use the local hit point as a brush `center`. Each brush needs a positive `radius`, and the
+surface must have at least one vertex strictly inside the brush. Increase the radius or refine
+the mesh first if the stamp misses. The default `smooth` falloff tapers to zero at the rim.
+`linear` and `constant` are also available. Overlapping mirror stamps blend once per vertex.
+
+- `inflate` takes a signed `amount` along the welded angle-weighted normal. A negative amount
+  makes a dent.
+- `drag` takes a local `delta` vector. The mirrored stamp reflects this vector too.
+- `smooth` takes a `strength` from zero to one towards the mean of the neighboring points.
+  Boundary points move only along their contour at half strength.
+- `flatten` projects towards the plane through the center with the supplied `normal`. Its
+  optional `strength` ranges from zero to one and defaults to one.
+
+```ts
+import { buildMesh } from '@fi3ld-org/modeling/geometry';
+
+const relief = buildMesh({
+    kind: 'plane',
+    size: [4, 4],
+    segments: 48,
+    modifiers: [
+        {
+            kind: 'sculpt',
+            symmetry: 'x',
+            strokes: [
+                { mode: 'inflate', center: [0.8, 0, 0], radius: 0.7, amount: 0.32 },
+                { mode: 'smooth', center: [0.8, 0.2, 0], radius: 0.8, strength: 0.4 },
+            ],
+        },
+        { kind: 'solidify', thickness: 0.1, offset: -1 },
+    ],
+});
+```
+
+Sculpt, Loop, solidify and region extrusion work on oriented triangular surfaces. They weld
+coincident positions at float32 precision for connectivity. Degenerate faces, branching edges
+or disconnected vertex fans cause an error. Rebuild from the original recipe to undo an edit.
 
 ## Budgets and inspection
 
@@ -84,6 +166,10 @@ profile, path or polygon, 256 intervals per grid dimension and 32 interpolated s
 span. Input dimensions range from 0.00001 through 10,000 and generated positions are bounded
 to ±100,000. Generation can still fail when positions collapse at float32 precision or a
 direction becomes undefined.
+
+Sculpting reserves at most 8,388,608 point and corner visits per recipe. Each stamp counts the
+estimated vertices once per side. Inflation and smoothing also count three visits per triangle.
+Estimate the complete modifier stack because refinement earlier in the stack raises these costs.
 
 `inspectMesh` measures bounds, area, signed volume, components and Euler characteristic. It
 joins positions coincident at float32 precision, so material edges and UV seams do not look

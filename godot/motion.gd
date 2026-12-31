@@ -26,9 +26,14 @@ static func sample(track:Dictionary, time:float) -> Vector3:
         "cubic": return first.cubic_interpolate(second,point(keys[maxi(0,a-1)]),point(keys[mini(last,b+1)]),f)
     return first.lerp(second,f)
 
+# Targets started by a cue hold their first pose until the trigger fires.
+static func local_time(id:String,time:float,started:Dictionary)->float:
+    var start:float=started.get(id,0.0)
+    return 0.0 if start<0 else maxf(0.0,time-start)
+
 static func animate(entries:Array,channels:Array,nodes:Dictionary,cam:Dictionary,t:float,started:Dictionary) -> void:
     for track in channels:
-        var v:=sample(track,t-started.get(track.node,0.0))
+        var v:=sample(track,local_time(track.node,t,started))
         if track.node=="camera":cam[track.property]=v
         else:nodes[track.node].set(track.property,v)
     for entry in entries:
@@ -37,7 +42,7 @@ static func animate(entries:Array,channels:Array,nodes:Dictionary,cam:Dictionary
         var rotation:=Vector3.ZERO
         var scale:=Vector3.ZERO
         for m in n.motion:
-            var clock:=maxf(0,t-float(started.get(n.id,0))-float(m.get("delay",0)))
+            var clock:=maxf(0,local_time(n.id,t,started)-float(m.get("delay",0)))
             var x:float=clock/m.period
             var phase:float=m.get("phase",0)*n.get("phaseIndex",0)
             var k:float

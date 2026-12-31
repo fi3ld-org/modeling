@@ -169,10 +169,10 @@ function part(n: Part, p: Project) {
         }
     }
 }
-function game(g: Game, scene: Scene) {
+function game(g: Game, scene: Scene, project: Project) {
     only(
         g,
-        'player mode speed turn acceleration jump bounds floor respawn cameraRelative',
+        'player mode speed turn acceleration jump bounds floor respawn cameraRelative water',
         'controller'
     );
     check(['walk', 'sail', 'fly'].includes(g.mode), 'controller mode');
@@ -181,6 +181,27 @@ function game(g: Game, scene: Scene) {
         !player.parent && !player.repeat && !player.body,
         'player must be a single root without a body'
     );
+    if (g.water !== undefined) {
+        const surface = reference(g.water, scene.nodes, 'water surface');
+        check(
+            g.mode === 'sail' &&
+                g.water !== g.player &&
+                !surface.parent &&
+                !surface.repeat &&
+                !surface.body &&
+                !surface.motion &&
+                !surface.rotation?.some((a) => a !== 0) &&
+                (surface.scale?.[1] ?? 1) === 1 &&
+                surface.material &&
+                project.materials[surface.material]?.water &&
+                surface.mesh &&
+                project.meshes[surface.mesh]?.kind === 'plane' &&
+                !scene.clips?.some((id) =>
+                    project.clips[id].tracks.some((t) => t.node === g.water)
+                ),
+            'use a horizontal plane with a water material for sailing'
+        );
+    }
     numbers(g.speed, 0.01, 1000, 'speed');
     options(g, {
         turn: [0.01, 50],
@@ -232,11 +253,11 @@ function sceneData(s: Scene, p: Project) {
     model(s, p, true);
     camera(s.camera, s);
     if (s.environment !== undefined) environment(s.environment);
-    if (s.game !== undefined) game(s.game, s);
+    if (s.game !== undefined) game(s.game, s, p);
     const cues = s.cues ?? {};
     for (const name of dictionary(cues, 256, 'cues')) {
         const cue = cues[name];
-        only(cue, 'at near radius key after show hide activate next finish', 'cue');
+        only(cue, 'at near radius key after delay show hide activate next finish', 'cue');
         check(
             cue.at !== undefined ||
                 cue.near !== undefined ||
@@ -250,7 +271,8 @@ function sceneData(s: Scene, p: Project) {
         }
         if (cue.key !== undefined) check(['action', 'jump'].includes(cue.key), 'cue input');
         if (cue.next !== undefined) reference(cue.next, p.scenes, 'scene');
-        options(cue, { at: [0, 86400], radius: [0, 1000], finish: 'boolean' });
+        if (cue.delay !== undefined) check(cue.after?.length, 'delay requires a previous cue');
+        options(cue, { at: [0, 86400], delay: [0, 86400], radius: [0, 1000], finish: 'boolean' });
         for (const key of ['show', 'hide', 'activate', 'after'] as const) {
             const ids = cue[key];
             if (ids === undefined) continue;

@@ -53,6 +53,46 @@ test(
             cues: { goal: { near: 'target', radius: 0.2, finish: true } },
         };
         p.scenes.intro = { camera, nodes: {}, cues: { next: { at: 0.2, next: 'test' } } };
+        p.meshes.ocean = { kind: 'plane', size: [45, 45], segments: 72, rings: 72 };
+        p.materials.water = {
+            color: '#18aaaf',
+            water: {
+                depth: '#126685',
+                foam: '#fbffff',
+                speed: 1.2,
+                frequency: 0.6,
+                amplitude: 0.7,
+            },
+        };
+        p.scenes.sailing = {
+            camera,
+            nodes: {
+                waves: { mesh: 'ocean', material: 'water' },
+                boat: { mesh: 'ring' },
+                wheel: {
+                    mesh: 'ring',
+                    motion: [{ wave: 'spin', property: 'rotation', amount: [1, 0, 0], period: 1 }],
+                },
+            },
+            game: { player: 'boat', mode: 'sail', speed: 3, water: 'waves' },
+            cues: {
+                key: { key: 'action', activate: ['wheel'] },
+                done: { after: ['key'], delay: 0.25, finish: true },
+            },
+        };
+        p.scenes.aim = {
+            camera: { position: [0, 0, 4], target: [0, 0, 0] },
+            nodes: {
+                markers: {
+                    mesh: 'plate',
+                    scale: [0.05, 0.5, 0.05],
+                    position: [-1, 0, 0.5],
+                    repeat: { kind: 'line', count: 3, step: [1, 0, 0] },
+                },
+                hidden: { mesh: 'plate', hidden: true, position: [0, 0, 2], scale: [0.1, 1, 0.1] },
+                behind: { mesh: 'ball', position: [0, 0, -1] },
+            },
+        };
         const dir = mkdtempSync(join(tmpdir(), 'modeling-'));
         try {
             cpSync(new URL('../godot', import.meta.url), dir, {
@@ -75,7 +115,7 @@ test(
                 }
             );
             const log = r.stdout + '\n' + r.stderr;
-            assert.equal(r.status, 0, log.slice(-1800));
+            assert.equal(r.status, 0, log.slice(0, 1300) + log.slice(-650));
             assert.match(log, /modeling checks passed/);
             assert.doesNotMatch(log, /SCRIPT ERROR|SHADER ERROR|ERROR:|CHECK FAILED/);
         } finally {
