@@ -1,0 +1,75 @@
+import type { Vec3 } from './types.ts';
+
+export function check(value: unknown, detail: string): asserts value {
+    if (!value) throw new Error('Invalid simulation ' + detail);
+}
+export function record(value: unknown, detail: string): asserts value is Record<string, unknown> {
+    check(
+        value &&
+            typeof value === 'object' &&
+            !Array.isArray(value) &&
+            Object.getPrototypeOf(value) === Object.prototype,
+        detail
+    );
+}
+export function only(value: unknown, keys: string, detail: string) {
+    record(value, detail);
+    const allowed = keys.split(' ');
+    for (const key of Object.keys(value)) check(allowed.includes(key), detail + '.' + key);
+}
+export function id(value: unknown): asserts value is string {
+    check(
+        typeof value === 'string' &&
+            /^[a-zA-Z][a-zA-Z0-9_-]{0,62}$/.test(value) &&
+            !(value in Object.prototype),
+        'ID'
+    );
+}
+export function numbers(value: unknown, low: number, high: number, detail: string) {
+    check(
+        typeof value === 'number' && Number.isFinite(value) && value >= low && value <= high,
+        detail
+    );
+}
+export function vector(value: unknown, size = 3, min = -10000, max = 10000) {
+    check(Array.isArray(value) && value.length === size, 'vector');
+    for (const n of value) numbers(n, min, max, 'coordinate');
+}
+export function transform(t: { position?: Vec3; rotation?: Vec3; scale?: Vec3 }) {
+    if (t.position !== undefined) vector(t.position);
+    if (t.rotation !== undefined) vector(t.rotation);
+    if (t.scale !== undefined) vector(t.scale, 3, 0.0001, 1000);
+}
+export function color(value: unknown) {
+    check(typeof value === 'string' && /^#[a-fA-F0-9]{6}$/.test(value), 'sRGB color');
+}
+export function reference<T>(name: string, table: Record<string, T>, label: string) {
+    id(name);
+    check(Object.hasOwn(table, name), 'missing ' + label + ' ' + name);
+    return table[name];
+}
+export function dictionary<T>(table: Record<string, T>, max: number, label: string) {
+    record(table, label);
+    const keys = Object.keys(table);
+    check(keys.length <= max, label + ' limit');
+    for (const name of keys) id(name);
+    return keys;
+}
+export function finiteJson(value: unknown, limit = 2_000_000) {
+    let count = 0;
+    function inspect(input: unknown, depth: number) {
+        check(depth <= 24 && ++count < 350000, 'structure budget');
+        if (typeof input === 'number') check(Number.isFinite(input), 'finite numbers');
+        else if (typeof input === 'string') check(input.length <= 1024, 'text length');
+        else if (Array.isArray(input)) for (const v of input) inspect(v, depth + 1);
+        else if (typeof input === 'object') {
+            record(input, 'data');
+            for (const [k, v] of Object.entries(input)) {
+                check(k.length <= 128 && !(k in Object.prototype), 'property');
+                inspect(v, depth + 1);
+            }
+        } else check(typeof input === 'boolean', 'JSON value');
+    }
+    inspect(value, 0);
+    check(new TextEncoder().encode(JSON.stringify(value)).length <= limit, 'byte budget');
+}

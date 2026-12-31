@@ -1,0 +1,92 @@
+# Modeling
+
+Build a model once, animate it and play a scene that uses the same parts. A
+`.simulation` file holds the recipes, materials, animation tracks, models, scenes
+and game rules in a single JSON document. The compiler builds indexed meshes and
+textures. A small Godot 4 player owns rendering, interaction and physics.
+
+The package runs independently and supplies the same source to FI3LD. No account,
+language model, backend or embedded user script is required.
+
+## Try it
+
+Use Node.js 24 and pnpm 10.24.0. Clone this repository and run the following
+commands in its root.
+
+```sh
+pnpm install --frozen-lockfile
+pnpm test
+node scripts/scene.mjs modeling --file camera.simulation --glb camera.glb
+node scripts/scene.mjs simulation --scene orbit --glb orbit.glb
+```
+
+Files are written only to new paths. Open the GLB with a glTF 2.0 viewer. Keep the
+Simulation file for editing. To see the live examples, put Godot 4.7.2 on PATH as
+`godot` or set `GODOT` to its executable. The launcher stages a temporary copy of
+the trusted player. It accepts a lab name or a saved Simulation file.
+
+```sh
+node scripts/scene.mjs camera.simulation --play
+node scripts/scene.mjs animation --play
+node scripts/scene.mjs game --play
+node scripts/scene.mjs simulation --play
+```
+
+Drag to orbit, scroll to zoom, right-click to restore the authored camera and
+press R to restart. In the courier example, follow the path with W or the up
+arrow. A and D steer. Space jumps and E activates actions where defined. Set
+`GODOT` before running `pnpm test` to include the headless physics test.
+
+[Explore all seven labs](examples/README.md) · [Geometry recipes](src/geometry/README.md)
+· [GLB export and its limits](src/gltf/README.md) · [Document types](src/types.ts)
+
+## Author a file
+
+```js
+import { writeFileSync } from 'node:fs';
+import { emptyProject, editProject, compileProject, inspectMesh, exportGlb } from './dist/index.js';
+
+const project = editProject(emptyProject(), [
+    { op: 'put', collection: 'meshes', id: 'hoop',
+      value: { kind: 'torus', radius: 1, tube: 0.14, segments: 72, rings: 18 } },
+    { op: 'put', collection: 'materials', id: 'brass',
+      value: { color: '#e6a14e', metallic: 0.72, roughness: 0.26 } },
+    { op: 'node', scene: 'main', id: 'orrery',
+      value: { mesh: 'hoop', material: 'brass', motion: [
+          { property: 'rotation', wave: 'spin', amount: [6.283185, 0, 0], period: 10 }
+      ] } }
+]);
+const compiled = await compileProject(project);
+console.log(inspectMesh(compiled.meshes.hoop).closed);
+writeFileSync('orrery.simulation', JSON.stringify(project), { flag: 'wx' });
+writeFileSync('orrery.glb', exportGlb(compiled), { flag: 'wx' });
+```
+
+`editProject` validates the whole batch and leaves its input untouched. Use
+`readProject` for serialized documents and reuse one `ProjectCompiler` during
+interactive editing. Units are meters, seconds and radians. Y points up. The
+default forward direction is negative Z. Instances and clip targets use stable
+names. Repeated parts use zero-based suffixes such as `petal@3`. Slashes separate
+instances from their children in the compiled scene.
+
+A model can instance another model. A scene adds a camera, lights, optional
+environment, a controller and named cues. A cue can combine time, proximity,
+an input and dependencies on earlier cues. It can reveal a hidden part, start
+a motion, mark the scene complete or change scenes. Every reference stays in
+the document. Rigid bodies, procedural effects, controller state and transitions
+are evaluated in Godot. A GLB preserves the supported scene and keyed animation
+subset. Use the player to check actual collisions, timing and gameplay.
+
+The public compiler rejects unknown keys, non-finite numbers, dangling references,
+cycles, unsafe dimensions and excessive expanded geometry. Keep geometry recipes
+small. `packProject` produces derived buffers for the player, with winding adjusted
+to Godot. Feed it compiled data from a validated project. Never treat arbitrary
+archives, Godot scripts or packed renderer data as editable documents.
+
+## License and dependencies
+
+The compiler, examples and player scripts are [MIT licensed](LICENSE).
+[Manifold](https://github.com/elalish/manifold) supplies solid operations under
+Apache-2.0. [Godot](https://github.com/godotengine/godot) is a separate MIT-licensed
+runtime. This repository does not bundle engine binaries. Preserve applicable
+third-party notices when distributing a player.

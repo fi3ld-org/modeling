@@ -1,0 +1,169 @@
+extends RefCounted
+
+const Geometry=preload("res://mesh.gd")
+const DEBUG = """
+shader_type spatial;
+render_mode unshaded, cull_disabled;
+uniform int mode;
+uniform float span;
+uniform float selected;
+uniform int index;
+varying float tint;
+void vertex(){
+    tint=index<0?selected:(INSTANCE_ID==index?1.:0.);
+}
+void fragment(){
+    vec3 n=normalize(NORMAL);
+    float d=clamp(-VERTEX.z/span,0.,1.);
+    float shade=dot(n,normalize(vec3(.4,.8,.55)))*.38+.55;
+    ALBEDO=mode==1?vec3(1.-d):mode==2?(n*.5+.5):mode==3?vec3(tint):vec3(shade);
+}
+"""
+
+static func array(v:Vector3)->Array:
+    return [v.x,v.y,v.z]
+
+static func info(stage,key:String)->Dictionary:
+    var n:Dictionary=stage.spec[key]
+    var t:Transform3D=stage.transform_for(key)
+    var target=stage.parts.get(key)
+    var p:=t.origin
+    var camera:Camera3D=stage.camera
+    var on_screen:=camera.is_position_in_frustum(p)
+    var item:Dictionary={"id":key,"position":array(p),"rotation":array(t.basis.orthonormalized().get_euler()),"distance":camera.position.distance_to(p),"centerInFrustum":on_screen}
+    if not camera.is_position_behind(p):
+        var pixel:=camera.unproject_position(p)
+        item.pixel=[pixel.x,pixel.y]
+    item.visible=target.is_visible_in_tree() if target else stage.parts.get(n.get("parent",""),stage.container).is_visible_in_tree()
+    if n.has("mesh"):
+        var bounds:AABB=t*stage.meshes[n.mesh].get_aabb()
+        item.mesh=n.mesh
+        item.aabb={"min":array(bounds.position),"max":array(bounds.end)}
+        if n.has("material"):item.material=n.material
+        var rect:=Rect2()
+        var count:=0
+        for corner in 8:
+            var point:=bounds.get_endpoint(corner)
+            if camera.is_position_behind(point):continue
+            var xy:=camera.unproject_position(point)
+            if count==0:rect=Rect2(xy,Vector2.ZERO)
+            else:rect=rect.expand(xy)
+            count+=1
+        if count>0:
+            var clipped:=rect.intersection(camera.get_viewport().get_visible_rect())
+            item.visibleBoundsPx=[clipped.position.x,clipped.position.y,clipped.size.x,clipped.size.y]
+    if target is RigidBody3D:
+        item.velocity=array(target.get_meta("momentum",target.linear_velocity) if target.freeze else target.linear_velocity)
+        item.sleeping=target.sleeping
+    return item
+
+static func snapshot(stage, requested:Array)->Dictionary:
+    var camera:Camera3D=stage.camera
+    var size:=camera.get_viewport().get_visible_rect().size
+    var ms:Array=stage.frame_ms.duplicate()
+    ms.sort()
+    var data:={"scene":stage.scene_id,"time":stage.elapsed,"playing":stage.play,
+        "parts":stage.spec.size(),"meshes":stage.meshes.size(),"batches":stage.batches,"completed":stage.finished,
+        "triggers":stage.triggered,"history":stage.last_scenes,"contacts":stage.contact_log,
+        "camera":{"position":array(camera.position),"target":array(stage.pivot),"viewport":[size.x,size.y],"fov":camera.fov},
+        "render":{"fps":Engine.get_frames_per_second(),"drawCalls":Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME),
+            "primitives":Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME),
+            "videoBytes":Performance.get_monitor(Performance.RENDER_VIDEO_MEM_USED),
+            "frames":ms.size(),"medianMs":ms[ms.size()/2] if ms.size() else 0,
+            "p95Ms":ms[floori(ms.size()*0.95)] if ms.size() else 0}}
+    if stage.game:
+        data.player={"id":stage.game.config.player,"position":array(stage.game.subject.global_position),
+            "velocity":array(stage.game.velocity),"grounded":stage.game.grounded,"resets":stage.game.resets}
+    var objects:=[]
+    for key in requested.slice(0,32):
+        if stage.spec.has(key):objects.append(info(stage,key))
+        else:objects.append({"id":key,"missing":true})
+    data.objects=objects
+    if requested.size()==2 and stage.spec.has(requested[0]) and stage.spec.has(requested[1]):
+        var a:Transform3D=stage.transform_for(requested[0])
+        var b:Transform3D=stage.transform_for(requested[1])
+        data.distance=a.origin.distance_to(b.origin)
+        var na:Dictionary=stage.spec[requested[0]]
+        var nb:Dictionary=stage.spec[requested[1]]
+        if na.has("mesh") and nb.has("mesh"):
+            var first:AABB=a*stage.meshes[na.mesh].get_aabb()
+            var second:AABB=b*stage.meshes[nb.mesh].get_aabb()
+            data.boundsIntersect=first.intersects(second)
+    return data
+
+# Hold the camera and pause simulation for all auxiliary passes. A black
+# background and linear tonemapping give the mask a stable zero point.
+static func begin_pass(stage,kind:String,span:float,focus:String)->Dictionary:
+    var mode:=["beauty","depth","normals","mask","clay"].find(kind)
+    if mode<1:return {}
+    var saved:={"camera":stage.camera,"environment":stage.camera.environment,"overrides":[]}
+    var blank:=Environment.new()
+    blank.background_mode=Environment.BG_COLOR
+    blank.background_color=Color.BLACK
+    stage.camera.environment=blank
+    var shader:=Shader.new()
+    shader.code=DEBUG
+    var mats:=[]
+    for selected in [0.0,1.0]:
+        var material:=ShaderMaterial.new()
+        material.shader=shader
+        material.set_shader_parameter("selected",selected)
+        material.set_shader_parameter("index",-1)
+        material.set_shader_parameter("mode",mode)
+        material.set_shader_parameter("span",maxf(0.01,span))
+        mats.append(material)
+    for draw in stage.container.find_children("*","GeometryInstance3D",true,false):
+        var key:String=draw.get_meta("part",draw.get_parent().get_meta("part",""))
+        var selected:=key==focus or key.begins_with(focus+"/") or key.begins_with(focus+"@")
+        saved.overrides.append([draw,draw.material_override])
+        if draw is MultiMeshInstance3D and focus.begins_with(key+"@") and stage.spec.has(focus):
+            var single:ShaderMaterial=mats[0].duplicate()
+            single.set_shader_parameter("index",int(focus.rsplit("@",true,1)[1]))
+            draw.material_override=single
+        else:draw.material_override=mats[1 if selected else 0]
+    return saved
+
+static func end_pass(saved:Dictionary)->void:
+    if saved.is_empty():return
+    saved.camera.environment=saved.environment
+    for pair in saved.overrides:
+        if is_instance_valid(pair[0]):pair[0].material_override=pair[1]
+
+# Projected AABBs can include occluded or empty space. Measure actual silhouettes
+# from one thresholded red channel in the returned frame's pixel coordinates.
+static func silhouette(shot:Image)->Dictionary:
+    var width:=shot.get_width()
+    var height:=shot.get_height()
+    var x0:=width
+    var y0:=height
+    var x1:=-1
+    var y1:=-1
+    var pixels:=0
+    var sx:=0
+    var sy:=0
+    var data:=shot.get_data()
+    var stride:=data.size()/(width*height)
+    for y in height:
+        var row:=y*width*stride
+        for x in width:
+            if data[row+x*stride]<128:continue
+            pixels+=1
+            sx+=x
+            sy+=y
+            x0=mini(x0,x)
+            x1=maxi(x1,x)
+            y0=mini(y0,y)
+            y1=maxi(y1,y)
+    if not pixels:return {"pixels":0,"fraction":0}
+    return {"pixels":pixels,"fraction":float(pixels)/(width*height),
+        "rect":[x0,y0,x1-x0+1,y1-y0+1],"centroid":[float(sx)/pixels,float(sy)/pixels]}
+
+static func capture(stage,width:int,encoding:String,state:Dictionary)->Dictionary:
+    var shot:Image=stage.get_viewport().get_texture().get_image()
+    if shot==null or shot.get_width()<=0:return {}
+    var ratio:=minf(1.0,float(width)/maxi(shot.get_width(),shot.get_height()))
+    if ratio<1:shot.resize(maxi(1,int(shot.get_width()*ratio)),maxi(1,int(shot.get_height()*ratio)),Image.INTERPOLATE_LANCZOS)
+    if state.passName=="mask":state.silhouette=silhouette(shot)
+    var png:=encoding=="png"
+    var bytes:=shot.save_png_to_buffer() if png else shot.save_jpg_to_buffer(0.92)
+    return {"mime":"image/png" if png else "image/jpeg","base64":Marshalls.raw_to_base64(bytes),"width":shot.get_width(),"height":shot.get_height()}

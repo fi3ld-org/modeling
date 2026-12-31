@@ -1,0 +1,39 @@
+{
+    "name": "@fi3ld-org/modeling",
+    "version": "0.1.0",
+    "description": "Portable parametric meshes, simulation documents and a Godot 4 player, designed for human and agent authoring.",
+    "license": "MIT",
+    "repository": "github:fi3ld-org/modeling",
+    "type": "module",
+    "exports": {
+        ".": {
+            "types": "./dist/index.d.ts",
+            "import": "./dist/index.js"
+        },
+        "./geometry": {
+            "types": "./dist/geometry/index.d.ts",
+            "import": "./dist/geometry/index.js"
+        }
+    },
+    "files": [
+        "dist",
+        "godot",
+        "LICENSE",
+        "README.md"
+    ],
+    "engines": {
+        "node": ">=24"
+    },
+    "packageManager": "pnpm@10.24.0",
+    "scripts": {
+        "build": "tsc -p tsconfig.json",
+        "test": "pnpm build && node --test tests/*.test.*",
+        "prepack": "pnpm build"
+    },
+    "dependencies": {
+        "manifold-3d": "4.0.0"
+    },
+    "devDependencies": {
+        "typescript": "5.9.3"
+    }
+}

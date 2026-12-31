@@ -1,0 +1,169 @@
+import { check } from './checks.ts';
+import { buildMesh, type Mesh } from './geometry/index.ts';
+import { booleanMesh, type SolidEngine } from './solid.ts';
+import { randomSource, texturePixels } from './texture.ts';
+import type { Clip, Model, Part, Project, Repeat, Scene, Track, Transform, Vec3 } from './types.ts';
+import { validateProject } from './validate.ts';
+
+export type Channel = Track & Pick<Clip, 'duration' | 'loop'>;
+export type BuiltPart = Part & { id: string; phaseIndex?: number };
+export type Stage = Omit<Scene, 'nodes' | 'clips'> & { nodes: BuiltPart[]; channels: Channel[] };
+export type CompiledProject = {
+    meshes: Record<string, Mesh>;
+    materials: Project['materials'];
+    textures: Record<string, ReturnType<typeof texturePixels>>;
+    scenes: Record<string, Stage>;
+    entry: string;
+};
+
+function copies(n: Part, r: Repeat): Transform[] {
+    const random = randomSource(r.kind === 'scatter' ? r.seed : 1);
+    const p = n.position ?? [0, 0, 0],
+        a = n.rotation ?? [0, 0, 0],
+        s = n.scale ?? [1, 1, 1];
+    return Array.from({ length: r.count }, (_, i) => {
+        const position: Vec3 = [...p],
+            rotation: Vec3 = [...a],
+            scale: Vec3 = [...s];
+        if (r.kind === 'line') {
+            for (let j = 0; j < 3; j++) {
+                position[j] += r.step[j] * i;
+                rotation[j] += (r.rotation?.[j] ?? 0) * i;
+            }
+        } else if (r.kind === 'radial') {
+            const theta = (r.start ?? 0) + ((r.arc ?? Math.PI * 2) * i) / r.count;
+            position[0] += Math.sin(theta) * r.radius;
+            position[2] += Math.cos(theta) * r.radius;
+            if (r.orient !== false) rotation[1] += theta;
+        } else {
+            const factor = 1 + (2 * random() - 1) * (r.scale ?? 0);
+            for (let j = 0; j < 3; j++) {
+                position[j] += r.extent[j] * (random() - 0.5);
+                scale[j] *= factor;
+            }
+            rotation[1] += (random() - 0.5) * 2 * (r.yaw ?? Math.PI);
+        }
+        return { position, rotation, scale };
+    });
+}
+
+function stage(p: Project, s: Scene, meshes: Record<string, Mesh>): Stage {
+    const { camera, game, cues, environment } = s;
+    const nodes: BuiltPart[] = [];
+    const channels: Channel[] = [];
+    let faces = 0,
+        keys = 0;
+    function instantiate(model: Model, root: string, inherited: number, depth: number) {
+        check(depth < 13 && nodes.length <= 8192, 'instance depth or count');
+        const prefix = root ? root + '/' : '';
+        const done = new Set<string>();
+        function visit(key: string, parentDepth = 0) {
+            if (done.has(key)) return;
+            check(parentDepth < 33, 'parent depth');
+            const { model: child, repeat, parent, ...n } = model.nodes[key];
+            if (parent) visit(parent, parentDepth + 1);
+            done.add(key);
+            const parentId = parent ? prefix + parent : root;
+            const instances = repeat ? copies(n, repeat) : [{}];
+            for (const [i, t] of instances.entries()) {
+                const id = prefix + key + (repeat ? '@' + i : '');
+                if (n.mesh) faces += meshes[n.mesh].indices.length / 3;
+                check(faces <= 2500000 && nodes.length < 8192, 'expanded geometry');
+                const phaseIndex = repeat ? i : inherited;
+                nodes.push({
+                    ...n,
+                    ...t,
+                    id,
+                    ...(parentId ? { parent: parentId } : {}),
+                    ...(phaseIndex ? { phaseIndex } : {}),
+                });
+                if (child) instantiate(p.models[child], id, phaseIndex, depth + 1);
+            }
+        }
+        for (const name of Object.keys(model.nodes)) visit(name);
+        for (const cid of model.clips ?? []) {
+            const clip = p.clips[cid];
+            for (const track of clip.tracks) {
+                keys += track.keys.length;
+                check(keys <= 65536, 'expanded clip budget');
+                channels.push({
+                    ...track,
+                    node: prefix + track.node,
+                    duration: clip.duration,
+                    loop: clip.loop ?? false,
+                });
+            }
+        }
+    }
+    instantiate(s, '', 0, 0);
+    return {
+        camera,
+        ...(game && { game }),
+        ...(cues && { cues }),
+        ...(environment && { environment }),
+        nodes,
+        channels,
+    };
+}
+
+export type CompileOptions = { loadSolids?: SolidEngine; signal?: AbortSignal };
+type Resource<T> = { key: string; value: T };
+
+/** One cache per open document. An invalid edit never replaces any previous resources. */
+export class ProjectCompiler {
+    private meshes = new Map<string, Resource<Mesh>>();
+    private textures = new Map<string, Resource<ReturnType<typeof texturePixels>>>();
+    async compile(input: Project, options: CompileOptions = {}): Promise<CompiledProject> {
+        options.signal?.throwIfAborted();
+        validateProject(input);
+        const p = structuredClone(input);
+        const meshes: CompiledProject['meshes'] = {},
+            textures: CompiledProject['textures'] = {},
+            scenes: CompiledProject['scenes'] = {};
+        const next = new Map<string, Resource<Mesh>>(),
+            maps = new Map<string, Resource<ReturnType<typeof texturePixels>>>();
+        let total = 0;
+        for (const solid of [false, true])
+            for (const [name, recipe] of Object.entries(p.meshes)) {
+                if ((recipe.kind === 'solid') !== solid) continue;
+                const key =
+                    JSON.stringify(recipe) +
+                    (recipe.kind === 'solid'
+                        ? JSON.stringify(recipe.pieces.map((x) => p.meshes[x.mesh]))
+                        : '');
+                const old = this.meshes.get(name);
+                const value =
+                    old?.key === key
+                        ? old.value
+                        : recipe.kind === 'solid'
+                          ? await booleanMesh(recipe, meshes, options.loadSolids)
+                          : buildMesh(recipe);
+                options.signal?.throwIfAborted();
+                total += value.positions.length / 3;
+                check(total <= 350000, 'vertex count');
+                next.set(name, { key, value });
+                meshes[name] = value;
+            }
+        for (const [name, recipe] of Object.entries(p.textures)) {
+            const key = JSON.stringify(recipe),
+                old = this.textures.get(name);
+            const value = old?.key === key ? old.value : texturePixels(recipe);
+            textures[name] = value;
+            maps.set(name, { key, value });
+        }
+        let count = 0;
+        for (const [name, s] of Object.entries(p.scenes)) {
+            const built = stage(p, s, meshes);
+            count += built.nodes.length;
+            check(count <= 32768, 'expanded project');
+            scenes[name] = built;
+        }
+        this.meshes = next;
+        this.textures = maps;
+        return { meshes, materials: p.materials, textures, scenes, entry: p.entry };
+    }
+}
+
+export function compileProject(project: Project, options?: CompileOptions) {
+    return new ProjectCompiler().compile(project, options);
+}

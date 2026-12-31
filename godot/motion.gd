@@ -1,0 +1,56 @@
+extends RefCounted
+
+const Geometry=preload("res://mesh.gd")
+
+static func point(key:Array) -> Vector3:
+    return Vector3(key[1],key[2],key[3])
+
+static func sample(track:Dictionary, time:float) -> Vector3:
+    var keys:Array=track["keys"]
+    var t:=fposmod(time,track.duration) if track.loop else time
+    var last:=keys.size()-1
+    if t<=keys[0][0]:return point(keys[0])
+    if t>=keys[last][0]:return point(keys[last])
+    var a:=0
+    var b:=last
+    while b-a>1:
+        var middle:=(a+b)>>1
+        if keys[middle][0]<=t: a=middle
+        else:b=middle
+    var first:=point(keys[a])
+    var second:=point(keys[b])
+    var f:float=(t-keys[a][0])/(keys[b][0]-keys[a][0])
+    match track.get("interpolation","linear"):
+        "step": return first
+        "smooth": return first.lerp(second,smoothstep(0.0,1.0,f))
+        "cubic": return first.cubic_interpolate(second,point(keys[maxi(0,a-1)]),point(keys[mini(last,b+1)]),f)
+    return first.lerp(second,f)
+
+static func animate(entries:Array,channels:Array,nodes:Dictionary,cam:Dictionary,t:float,started:Dictionary) -> void:
+    for track in channels:
+        var v:=sample(track,t-started.get(track.node,0.0))
+        if track.node=="camera":cam[track.property]=v
+        else:nodes[track.node].set(track.property,v)
+    for entry in entries:
+        var n:Dictionary=entry.spec
+        var position:=Vector3.ZERO
+        var rotation:=Vector3.ZERO
+        var scale:=Vector3.ZERO
+        for m in n.motion:
+            var clock:=maxf(0,t-float(started.get(n.id,0))-float(m.get("delay",0)))
+            var x:float=clock/m.period
+            var phase:float=m.get("phase",0)*n.get("phaseIndex",0)
+            var k:float
+            if m.wave=="spin": k=x+phase/TAU
+            else:
+                k=sin(TAU*x+phase)
+                if m.wave=="pulse": k=0.5*(k+1)
+            var delta:=Geometry.vec(m.amount)*k
+            match m.property:
+                "position":position+=delta
+                "rotation":rotation+=delta
+                "scale":scale+=delta
+        var target:Node3D=entry.object
+        if entry.has("position"):target.position=(target.position if entry.animated.has("position") else entry.position)+position
+        if entry.has("rotation"):target.rotation=(target.rotation if entry.animated.has("rotation") else entry.rotation)+rotation
+        if entry.has("scale"):target.scale=((target.scale if entry.animated.has("scale") else entry.scale)+scale).max(Vector3.ONE*0.001)

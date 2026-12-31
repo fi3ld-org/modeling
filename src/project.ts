@@ -1,0 +1,96 @@
+import { check, finiteJson, id, only, reference, transform } from './checks.ts';
+import type { Collection, Edit, Project } from './types.ts';
+import { validateProject } from './validate.ts';
+
+export function emptyProject(): Project {
+    return {
+        format: 'fi3ld.simulation',
+        version: 1,
+        entry: 'main',
+        meshes: {},
+        materials: {},
+        textures: {},
+        models: {},
+        clips: {},
+        scenes: {
+            main: { nodes: {}, camera: { position: [5, 3, 7], target: [0, 0, 0] } },
+        },
+    };
+}
+
+export function readProject(text: string): Project {
+    check(typeof text === 'string' && text.length <= 2_000_000, 'source length');
+    const data: unknown = JSON.parse(text);
+    validateProject(data);
+    return data;
+}
+
+const collections: Collection[] = ['meshes', 'materials', 'models', 'clips', 'textures', 'scenes'];
+
+/** Commit the entire batch or keep the input untouched. Forward references within a batch are legal. */
+export function editProject(project: Project, edits: readonly Edit[]): Project {
+    validateProject(project);
+    check(Array.isArray(edits) && edits.length > 0 && edits.length <= 512, 'batch');
+    finiteJson(edits);
+    const next = structuredClone(project);
+    for (const step of structuredClone(edits) as readonly Edit[]) {
+        id(step.id);
+        switch (step.op) {
+            case 'put':
+            case 'remove': {
+                only(
+                    step,
+                    step.op === 'put' ? 'op collection id value' : 'op collection id',
+                    'edit'
+                );
+                check(collections.includes(step.collection), 'collection');
+                const table: Record<string, unknown> = next[step.collection];
+                if (step.op === 'put') table[step.id] = step.value;
+                else {
+                    check(Object.hasOwn(table, step.id), 'unknown item ' + step.id);
+                    delete table[step.id];
+                }
+                break;
+            }
+            case 'enter':
+                only(step, 'op id', 'entry');
+                next.entry = step.id;
+                break;
+            case 'node':
+            case 'removeNode':
+            case 'transform': {
+                only(
+                    step,
+                    step.op === 'removeNode' ? 'op id scene model' : 'op id scene model value',
+                    'node edit'
+                );
+                check(
+                    (step.scene === undefined) !== (step.model === undefined),
+                    'choose one scene or model'
+                );
+                const owner =
+                    step.scene !== undefined
+                        ? reference(step.scene, next.scenes, 'scene')
+                        : reference(step.model!, next.models, 'model');
+                if (step.op === 'node') {
+                    check(step.value, 'node value');
+                    owner.nodes[step.id] = step.value;
+                } else {
+                    const node = reference(step.id, owner.nodes, 'node');
+                    if (step.op === 'removeNode') delete owner.nodes[step.id];
+                    else {
+                        check(step.value, 'transform value');
+                        only(step.value, 'position rotation scale', 'transform');
+                        transform(step.value);
+                        Object.assign(node, step.value);
+                    }
+                }
+                break;
+            }
+            default:
+                throw new Error('Unsupported simulation edit');
+        }
+    }
+    validateProject(next);
+    return next;
+}

@@ -1,0 +1,59 @@
+# GLB interchange
+
+Use `exportGlb(compiled, scene?)` to take one visible scene into a [glTF 2.0](https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html)
+viewer or modeling application. Omitting the scene selects the project's entry. The result is a
+self-contained `Uint8Array` with media type `model/gltf-binary`. The save location belongs to
+the host application.
+
+```js
+import { compileProject, emptyProject, exportGlb } from '@fi3ld-org/modeling';
+
+const project = emptyProject();
+project.meshes.drum = { kind: 'cylinder', radius: 1.5, height: 2 };
+project.materials.copper = { color: '#b76f47', metallic: 0.9, roughness: 0.4 };
+project.scenes.main.nodes.spool = { mesh: 'drum', material: 'copper' };
+
+const compiled = await compileProject(project);
+const bytes = exportGlb(compiled, 'main');
+```
+
+## Contents
+
+- Visible nodes and their local transforms keep the compiled hierarchy and names. Hidden
+  subtrees are omitted. Instances reuse the same geometry attributes and index buffers, even
+  when assigned different materials. All triangles are counterclockwise in a Y-up frame.
+- Colors are converted from sRGB to linear factors. Procedural textures are embedded once as RGB
+  PNGs. Core metallic, roughness, opacity and double-sided settings are preserved. Optional
+  `KHR_texture_transform`, `KHR_materials_unlit` and `KHR_materials_emissive_strength` support
+  texture tiling, unlit materials and high emissive strength. Unlit surfaces use the base color.
+- The camera is fixed at the authored position and target. Orthographic cameras use square
+  framing. Sun and point lights use `KHR_lights_punctual`. Lighting can differ between viewers.
+- The single optional animation plays one pass of the visible nodes' keyed transforms. Position
+  and scale use stepped, linear or cubic Hermite interpolation with tangents in units per second.
+  Rotation uses quaternions sampled from the YXZ Euler curves. Sampling is bounded at 16
+  segments per interval. Add intermediate source keys for very fast turns. Repeated models
+  reuse animation samplers. Looping and independent clock rates belong to the player.
+
+Keep the editable project for geometry recipes, hidden objects, physics, camera tracks,
+controller and event logic, procedural motion, animated water and atmosphere. These behaviors
+are outside this export. The file embeds no scripts, file paths or external references.
+
+## Verification
+
+Run the [binary and animation tests](../../tests/gltf.test.mjs) with
+`node --test tests/gltf.test.mjs` from the package root. They use built-in Node modules to
+inspect chunk alignment, index widths, winding, sampler reuse, materials and CRC-checked PNGs.
+
+For an independent check, run the [Khronos glTF Validator](https://github.com/KhronosGroup/glTF-Validator)
+on a generated file. The optional validator package can also consume bytes in memory, without
+sending the file to a service.
+
+```js
+import validator from 'gltf-validator';
+
+const { issues } = await validator.validateBytes(bytes);
+console.log(issues.numErrors, issues.numWarnings, issues.messages);
+```
+
+Retained UV coordinates on untextured meshes can produce an informational unused-attribute
+notice. Editors can reuse these UVs when a texture is assigned later.

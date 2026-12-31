@@ -1,0 +1,86 @@
+extends RefCounted
+
+var subject:Node3D
+var config:Dictionary
+var actor:CharacterBody3D
+var start:Transform3D
+var velocity:=Vector3.ZERO
+var grounded:=false
+var contacts:=[]
+var resets:=0
+var gravity:=9.8
+
+func bind(root:Node3D,settings:Dictionary,model:Node3D,g:float)->void:
+    config=settings
+    subject=model
+    gravity=g
+    start=model.transform
+    actor=CharacterBody3D.new()
+    actor.floor_snap_length=0.25
+    actor.floor_max_angle=deg_to_rad(52)
+    var capsule:=CapsuleShape3D.new()
+    capsule.radius=0.32
+    capsule.height=1.55
+    var collision:=CollisionShape3D.new()
+    collision.shape=capsule
+    collision.position.y=0.775
+    actor.add_child(collision)
+    actor.position=start.origin
+    root.add_child(actor)
+    actor.set_meta("part",settings.player)
+
+func move(dt:float,axis:Vector2,lift:float,jump:bool,camera:Camera3D,time:float)->void:
+    var forward:=-subject.basis.z.normalized()
+    var direction:=Vector3.ZERO
+    if config.mode=="walk":
+        forward=Vector3.FORWARD
+        if config.get("cameraRelative",true):
+            forward=-camera.basis.z
+            forward.y=0
+            forward=forward.normalized()
+        direction=(forward*axis.y+forward.cross(Vector3.UP)*axis.x).limit_length()
+        if direction.length_squared()>0.01:
+            subject.rotation.y=lerp_angle(subject.rotation.y,atan2(-direction.x,-direction.z),minf(1,dt*float(config.get("turn",12))))
+    else:
+        subject.rotation.y-=axis.x*dt*float(config.get("turn",1.35))
+        var yaw:=subject.rotation.y
+        direction=Vector3(-sin(yaw),0,-cos(yaw))*axis.y
+        if config.mode=="fly":direction.y=lift
+        if config.mode=="sail":
+            subject.rotation.z=lerpf(subject.rotation.z,-axis.x*0.19+sin(time*2.7)*0.048,dt*5.0)
+            subject.rotation.x=sin(time*2.2)*0.035
+    var speed:float=config.speed
+    var accel:float=config.get("acceleration",speed*2.5)
+    var vertical:=velocity.y
+    velocity.y=0
+    var horizontal:=Vector3(direction.x,0,direction.z)
+    velocity=velocity.move_toward(horizontal*speed,accel*dt)
+    if config.mode=="walk":
+        velocity.y=vertical-gravity*dt
+        if grounded and jump:velocity.y=config.get("jump",5.5)
+    elif config.mode=="fly":velocity.y=move_toward(vertical,lift*speed,accel*dt)
+    actor.velocity=velocity
+    actor.move_and_slide()
+    velocity=actor.velocity
+    contacts.clear()
+    for i in actor.get_slide_collision_count():
+        var hit:=actor.get_slide_collision(i)
+        var target:=hit.get_collider()
+        if target and target.has_meta("part"):
+            var label=target.get_meta("part")
+            if not contacts.has(label):contacts.append(label)
+    grounded=actor.is_on_floor()
+    if config.has("floor") and actor.position.y<=config.floor:
+        actor.position.y=config.floor
+        velocity.y=maxf(velocity.y,0.0)
+        grounded=true
+    if config.has("bounds"):
+        var b:Array=config.bounds
+        actor.position.x=clampf(actor.position.x,b[0],b[2])
+        actor.position.z=clampf(actor.position.z,b[1],b[3])
+    if actor.position.y<config.get("respawn",-1000.0):
+        actor.position=start.origin
+        velocity=Vector3.ZERO
+        resets+=1
+    subject.position=actor.position
+    if config.mode=="sail": subject.position.y+=0.1*sin(time*1.8)

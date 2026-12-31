@@ -1,0 +1,147 @@
+import type { Geometry, Point3 } from './geometry/types.ts';
+
+export type Vec3 = Point3;
+export type Transform = { position?: Vec3; rotation?: Vec3; scale?: Vec3 };
+export type Solid = {
+    kind: 'solid';
+    operation: 'union' | 'subtract' | 'intersect' | 'hull';
+    pieces: Array<Transform & { mesh: string }>;
+    simplify?: number;
+    crease?: number;
+};
+export type Material = {
+    color: string;
+    metallic?: number;
+    roughness?: number;
+    emission?: string;
+    energy?: number;
+    opacity?: number;
+    unlit?: boolean;
+    doubleSided?: boolean;
+    texture?: string;
+    uvScale?: number;
+    water?: { depth: string; foam: string; amplitude: number; frequency: number; speed: number };
+};
+export type Texture = {
+    kind: 'grain' | 'ridges' | 'tiles' | 'marble' | 'clouds';
+    colors: [string, string];
+    seed?: number;
+    frequency?: number;
+    size?: number;
+};
+export type Track = {
+    node: string;
+    property: 'position' | 'rotation' | 'scale' | 'target';
+    interpolation?: 'step' | 'linear' | 'smooth' | 'cubic';
+    keys: Array<[seconds: number, x: number, y: number, z: number]>;
+};
+export type Clip = { duration: number; loop?: boolean; tracks: Track[] };
+export type Repeat =
+    | { kind: 'line'; count: number; step: Vec3; rotation?: Vec3 }
+    | {
+          kind: 'radial';
+          count: number;
+          radius: number;
+          start?: number;
+          arc?: number;
+          orient?: boolean;
+      }
+    | { kind: 'scatter'; count: number; extent: Vec3; seed: number; scale?: number; yaw?: number };
+export type Body = {
+    kind: 'static' | 'rigid' | 'moving';
+    shape: 'box' | 'sphere' | 'capsule' | 'convex';
+    size?: Vec3;
+    mass?: number;
+    bounce?: number;
+    friction?: number;
+    velocity?: Vec3;
+};
+export type Motion = {
+    property: 'position' | 'rotation' | 'scale';
+    wave: 'sin' | 'spin' | 'pulse';
+    amount: Vec3;
+    period: number;
+    phase?: number;
+    delay?: number;
+};
+export type Part = Transform & {
+    parent?: string;
+    mesh?: string;
+    material?: string;
+    model?: string;
+    repeat?: Repeat;
+    body?: Body;
+    motion?: Motion[];
+    light?: { color: string; energy: number; range: number };
+    hidden?: boolean;
+};
+export type Model = { nodes: Record<string, Part>; clips?: string[] };
+export type Camera = {
+    position: Vec3;
+    target: Vec3;
+    fov?: number;
+    follow?: string;
+    chase?: boolean;
+    smoothing?: number;
+    orthographic?: number;
+};
+export type Environment = {
+    sky?: string;
+    horizon?: string;
+    ground?: string;
+    ambient?: string;
+    fill?: number;
+    sun?: string;
+    energy?: number;
+    direction?: Vec3;
+    shadows?: boolean;
+    fog?: number;
+    gravity?: number;
+};
+export type Cue = {
+    at?: number;
+    near?: string;
+    radius?: number;
+    key?: 'action' | 'jump';
+    after?: string[];
+    show?: string[];
+    hide?: string[];
+    activate?: string[];
+    next?: string;
+    finish?: boolean;
+};
+export type Game = {
+    player: string;
+    mode: 'sail' | 'walk' | 'fly';
+    speed: number;
+    turn?: number;
+    acceleration?: number;
+    jump?: number;
+    bounds?: [number, number, number, number];
+    floor?: number;
+    respawn?: number;
+    cameraRelative?: boolean;
+};
+export type Scene = Model & {
+    camera: Camera;
+    environment?: Environment;
+    game?: Game;
+    cues?: Record<string, Cue>;
+};
+export type Project = {
+    format: 'fi3ld.simulation';
+    version: 1;
+    entry: string;
+    meshes: Record<string, Geometry | Solid>;
+    materials: Record<string, Material>;
+    textures: Record<string, Texture>;
+    models: Record<string, Model>;
+    clips: Record<string, Clip>;
+    scenes: Record<string, Scene>;
+};
+export type Collection = Exclude<keyof Project, 'format' | 'version' | 'entry'>;
+export type Edit =
+    | { op: 'put' | 'remove'; collection: Collection; id: string; value?: unknown }
+    | { op: 'node' | 'removeNode'; scene?: string; model?: string; id: string; value?: Part }
+    | { op: 'transform'; scene?: string; model?: string; id: string; value: Transform }
+    | { op: 'enter'; id: string };

@@ -1,0 +1,407 @@
+import {
+    check,
+    color,
+    dictionary,
+    finiteJson,
+    id,
+    numbers,
+    only,
+    reference,
+    transform,
+    vector,
+} from './checks.ts';
+import { estimateMesh } from './geometry/index.ts';
+import type {
+    Body,
+    Camera,
+    Environment,
+    Game,
+    Material,
+    Model,
+    Part,
+    Project,
+    Repeat,
+    Scene,
+} from './types.ts';
+
+function options(
+    value: object,
+    specs: Record<string, [number, number] | 'integer' | 'boolean' | 'color'>
+) {
+    for (const [key, spec] of Object.entries(specs)) {
+        const v = Reflect.get(value, key);
+        if (v === undefined) continue;
+        if (spec === 'boolean') check(typeof v === 'boolean', key);
+        else if (spec === 'integer') check(Number.isSafeInteger(v), key);
+        else if (spec === 'color') color(v);
+        else numbers(v, spec[0], spec[1], key);
+    }
+}
+function material(m: Material, p: Project) {
+    only(
+        m,
+        'color metallic roughness emission energy opacity unlit doubleSided texture uvScale water',
+        'material'
+    );
+    color(m.color);
+    options(m, {
+        metallic: [0, 1],
+        roughness: [0, 1],
+        emission: 'color',
+        energy: [0, 16],
+        opacity: [0, 1],
+        unlit: 'boolean',
+        doubleSided: 'boolean',
+        uvScale: [0.001, 1000],
+    });
+    if (m.texture !== undefined) reference(m.texture, p.textures, 'texture');
+    if (m.water !== undefined) {
+        const w = m.water;
+        only(w, 'depth foam amplitude frequency speed', 'water');
+        color(w.depth);
+        color(w.foam);
+        numbers(w.amplitude, 0, 20, 'wave height');
+        numbers(w.frequency, 0.001, 50, 'wave frequency');
+        numbers(w.speed, -25, 25, 'wave speed');
+    }
+}
+function environment(e: Environment) {
+    only(
+        e,
+        'sky horizon ground ambient fill sun energy direction shadows fog gravity',
+        'environment'
+    );
+    options(e, {
+        sky: 'color',
+        horizon: 'color',
+        ground: 'color',
+        ambient: 'color',
+        fill: [0, 8],
+        sun: 'color',
+        energy: [0, 16],
+        shadows: 'boolean',
+        fog: [0, 1],
+        gravity: [0, 100],
+    });
+    if (e.direction !== undefined) {
+        vector(e.direction);
+        check(Math.hypot(...e.direction) > 0.01, 'sun direction');
+    }
+}
+function camera(c: Camera, scene: Scene) {
+    only(c, 'position target fov follow chase smoothing orthographic', 'camera');
+    vector(c.position);
+    vector(c.target);
+    check(
+        c.position.some((n, i) => n !== c.target[i]),
+        'camera position and target must differ'
+    );
+    if (c.follow !== undefined) reference(c.follow, scene.nodes, 'camera subject');
+    options(c, {
+        fov: [5, 145],
+        chase: 'boolean',
+        smoothing: [0, 200],
+        orthographic: [0.01, 10000],
+    });
+}
+function body(b: Body) {
+    only(b, 'kind shape size mass bounce friction velocity', 'body');
+    check(['static', 'rigid', 'moving'].includes(b.kind), 'body kind');
+    check(['box', 'sphere', 'convex', 'capsule'].includes(b.shape), 'body shape');
+    if (b.size !== undefined) vector(b.size, 3, 0.001, 1000);
+    if (b.velocity !== undefined) vector(b.velocity, 3, -500, 500);
+    options(b, { mass: [0.01, 10000], bounce: [0, 1], friction: [0, 1] });
+}
+function repeat(r: Repeat) {
+    check(Number.isInteger(r.count), 'repeat count');
+    numbers(r.count, 1, 512, 'repeat count');
+    if (r.kind === 'line') {
+        only(r, 'kind count step rotation', 'line');
+        vector(r.step);
+        if (r.rotation !== undefined) vector(r.rotation);
+    } else if (r.kind === 'radial') {
+        only(r, 'kind count radius start arc orient', 'radial');
+        numbers(r.radius, 0, 5000, 'radius');
+        options(r, { start: [-100, 100], arc: [-100, 100], orient: 'boolean' });
+    } else {
+        check(r.kind === 'scatter', 'repeat kind');
+        only(r, 'kind count seed scale extent yaw', 'scatter');
+        vector(r.extent, 3, 0, 10000);
+        check(Number.isSafeInteger(r.seed), 'repeat seed');
+        options(r, { scale: [0, 0.99], yaw: [0, 100] });
+    }
+}
+function part(n: Part, p: Project) {
+    only(
+        n,
+        'position rotation scale parent mesh material model repeat body motion light hidden',
+        'part'
+    );
+    transform(n);
+    options(n, { hidden: 'boolean' });
+    if (n.mesh !== undefined) reference(n.mesh, p.meshes, 'mesh');
+    if (n.material !== undefined) reference(n.material, p.materials, 'material');
+    if (n.model !== undefined) reference(n.model, p.models, 'model');
+    if (n.body !== undefined) {
+        body(n.body);
+        if (n.body.shape === 'convex') check(n.mesh, 'convex mesh');
+    }
+    if (n.repeat !== undefined) repeat(n.repeat);
+    if (n.light !== undefined) {
+        only(n.light, 'color energy range', 'light');
+        color(n.light.color);
+        numbers(n.light.energy, 0, 32, 'light energy');
+        numbers(n.light.range, 0.01, 1000, 'light range');
+    }
+    if (n.motion !== undefined) {
+        check(Array.isArray(n.motion) && n.motion.length <= 8, 'motion tracks');
+        for (const m of n.motion) {
+            only(m, 'property wave amount period phase delay', 'motion');
+            check(
+                ['position', 'scale', 'rotation'].includes(m.property) &&
+                    ['sin', 'spin', 'pulse'].includes(m.wave),
+                'motion channel'
+            );
+            check(m.wave !== 'spin' || m.property === 'rotation', 'spin channel');
+            vector(m.amount);
+            numbers(m.period, 0.01, 10000, 'period');
+            options(m, { phase: [-10000, 10000], delay: [0, 10000] });
+        }
+    }
+}
+function game(g: Game, scene: Scene) {
+    only(
+        g,
+        'player mode speed turn acceleration jump bounds floor respawn cameraRelative',
+        'controller'
+    );
+    check(['walk', 'sail', 'fly'].includes(g.mode), 'controller mode');
+    const player = reference(g.player, scene.nodes, 'player');
+    check(
+        !player.parent && !player.repeat && !player.body,
+        'player must be a single root without a body'
+    );
+    numbers(g.speed, 0.01, 1000, 'speed');
+    options(g, {
+        turn: [0.01, 50],
+        acceleration: [0.01, 1000],
+        jump: [0, 200],
+        floor: [-10000, 10000],
+        respawn: [-10000, 10000],
+        cameraRelative: 'boolean',
+    });
+    if (g.bounds !== undefined) {
+        vector(g.bounds, 4);
+        const [x, z, X, Z] = g.bounds;
+        check(x < X && z < Z, 'controller bounds');
+    }
+}
+function model(m: Model, p: Project, scene: boolean) {
+    const names = dictionary(m.nodes, 512, 'nodes');
+    check(!names.includes('camera'), 'reserved node camera');
+    for (const name of names) {
+        const n = m.nodes[name];
+        part(n, p);
+        let at = n;
+        for (let i = 0; at.parent !== undefined; i++) {
+            check(i < 32, 'parent cycle or depth');
+            at = reference(at.parent, m.nodes, 'parent');
+            check(!at.repeat, 'repeated parents must use a model');
+        }
+    }
+    if (m.clips !== undefined) {
+        check(Array.isArray(m.clips) && m.clips.length <= 32, 'clip list');
+        const channels = new Set<string>();
+        for (const cid of m.clips) {
+            for (const t of reference(cid, p.clips, 'clip').tracks) {
+                if (t.node === 'camera')
+                    check(scene && ['position', 'target'].includes(t.property), 'camera track');
+                else {
+                    const target = reference(t.node, m.nodes, 'clip target');
+                    check(!target.repeat && t.property !== 'target', 'clip target');
+                }
+                const channel = t.node + '.' + t.property;
+                check(!channels.has(channel), 'overlapping tracks');
+                channels.add(channel);
+            }
+        }
+    }
+}
+function sceneData(s: Scene, p: Project) {
+    only(s, 'nodes clips camera environment game cues', 'scene');
+    model(s, p, true);
+    camera(s.camera, s);
+    if (s.environment !== undefined) environment(s.environment);
+    if (s.game !== undefined) game(s.game, s);
+    const cues = s.cues ?? {};
+    for (const name of dictionary(cues, 256, 'cues')) {
+        const cue = cues[name];
+        only(cue, 'at near radius key after show hide activate next finish', 'cue');
+        check(
+            cue.at !== undefined ||
+                cue.near !== undefined ||
+                cue.key !== undefined ||
+                cue.after?.length,
+            'cue condition'
+        );
+        if (cue.near !== undefined) {
+            check(s.game, 'proximity controller');
+            check(!reference(cue.near, s.nodes, 'trigger').repeat, 'single trigger');
+        }
+        if (cue.key !== undefined) check(['action', 'jump'].includes(cue.key), 'cue input');
+        if (cue.next !== undefined) reference(cue.next, p.scenes, 'scene');
+        options(cue, { at: [0, 86400], radius: [0, 1000], finish: 'boolean' });
+        for (const key of ['show', 'hide', 'activate', 'after'] as const) {
+            const ids = cue[key];
+            if (ids === undefined) continue;
+            check(Array.isArray(ids) && ids.length <= 128, 'cue list');
+            for (const item of ids) {
+                if (key === 'after') reference(item, cues, 'cue');
+                else check(!reference(item, s.nodes, 'cue target').repeat, 'single target');
+            }
+        }
+    }
+    const done = new Set<string>();
+    const visit = (name: string, path: Set<string>) => {
+        if (done.has(name)) return;
+        check(!path.has(name), 'cue cycle');
+        path.add(name);
+        for (const key of cues[name].after ?? []) visit(key, path);
+        path.delete(name);
+        done.add(name);
+    };
+    for (const name of Object.keys(cues)) visit(name, new Set());
+}
+
+/** Validate the whole document, including inactive assets, before accepting any edit. */
+export function validateProject(input: unknown): asserts input is Project {
+    finiteJson(input);
+    only(input, 'format version entry meshes materials textures models clips scenes', 'document');
+    const p = input as Project;
+    check(p.format === 'fi3ld.simulation' && p.version === 1, 'file version');
+    const meshes = dictionary(p.meshes, 256, 'meshes');
+    const facesById = new Map<string, number>();
+    function estimate(name: string) {
+        const mesh = reference(name, p.meshes, 'operand');
+        check(mesh.kind !== 'solid', 'nested solid');
+        if (!facesById.has(name)) facesById.set(name, estimateMesh(mesh).triangles);
+        return facesById.get(name)!;
+    }
+    let vertices = 0,
+        triangles = 0;
+    for (const name of meshes) {
+        const m = p.meshes[name];
+        check(m && typeof m === 'object', 'mesh');
+        if (m.kind !== 'solid') {
+            const cost = estimateMesh(m);
+            facesById.set(name, cost.triangles);
+            vertices += cost.vertices;
+            triangles += cost.triangles;
+        } else {
+            only(m, 'kind operation pieces simplify crease', 'solid');
+            check(
+                ['union', 'subtract', 'intersect', 'hull'].includes(m.operation),
+                'solid operation'
+            );
+            check(
+                Array.isArray(m.pieces) && m.pieces.length >= 2 && m.pieces.length <= 24,
+                'solid operands'
+            );
+            options(m, { simplify: [0, 1], crease: [0, 180] });
+            let inputFaces = 0;
+            for (const item of m.pieces) {
+                only(item, 'mesh position rotation scale', 'solid operand');
+                transform(item);
+                inputFaces += estimate(item.mesh);
+            }
+            check(inputFaces <= 40000, 'solid operand budget');
+            triangles += inputFaces;
+            vertices += inputFaces;
+        }
+        check(vertices <= 350000 && triangles <= 600000, 'geometry budget');
+    }
+    let texels = 0;
+    for (const name of dictionary(p.textures, 64, 'textures')) {
+        const t = p.textures[name];
+        only(t, 'kind colors seed frequency size', 'texture');
+        check(
+            ['grain', 'ridges', 'tiles', 'marble', 'clouds'].includes(t.kind),
+            'texture generator'
+        );
+        check(Array.isArray(t.colors) && t.colors.length === 2, 'palette');
+        t.colors.forEach(color);
+        options(t, { seed: 'integer', frequency: [0.01, 64], size: 'integer' });
+        check([32, 64, 128, 256, 512].includes(t.size ?? 128), 'texture size');
+        texels += (t.size ?? 128) ** 2;
+        check(texels <= 2097152, 'texture budget');
+    }
+    for (const name of dictionary(p.materials, 256, 'materials')) material(p.materials[name], p);
+    for (const name of dictionary(p.clips, 128, 'clips')) {
+        const clip = p.clips[name];
+        only(clip, 'duration loop tracks', 'clip');
+        numbers(clip.duration, 0.001, 86400, 'duration');
+        options(clip, { loop: 'boolean' });
+        check(Array.isArray(clip.tracks) && clip.tracks.length <= 256, 'tracks');
+        for (const t of clip.tracks) {
+            only(t, 'node property keys interpolation', 'track');
+            id(t.node);
+            check(['position', 'rotation', 'scale', 'target'].includes(t.property), 'channel');
+            check(
+                ['step', 'linear', 'smooth', 'cubic'].includes(t.interpolation ?? 'linear'),
+                'interpolation'
+            );
+            check(Array.isArray(t.keys) && t.keys.length > 0 && t.keys.length <= 2048, 'keyframes');
+            let before = -1;
+            for (const key of t.keys) {
+                vector(key, 4, -86400, 86400);
+                check(
+                    key[0] >= 0 &&
+                        Math.fround(key[0]) > Math.fround(before) &&
+                        key[0] <= clip.duration,
+                    'keyframe order'
+                );
+                before = key[0];
+            }
+        }
+    }
+    for (const name of dictionary(p.models, 128, 'models')) {
+        only(p.models[name], 'nodes clips', 'model');
+        model(p.models[name], p, false);
+    }
+    for (const name of dictionary(p.scenes, 32, 'scenes')) sceneData(p.scenes[name], p);
+    reference(p.entry, p.scenes, 'entry scene');
+    const costs = new Map<string, number[]>();
+    const count = (m: Model, depth: number): number[] => {
+        check(depth < 13, 'model cycle or depth');
+        const totals = [0, 0, 0, 0, 0, 1];
+        for (const name of m.clips ?? []) totals[4] += p.clips[name].tracks.length;
+        for (const n of Object.values(m.nodes)) {
+            const copies = n.repeat?.count ?? 1;
+            let faces = 0;
+            if (n.mesh) {
+                const mesh = p.meshes[n.mesh];
+                faces = mesh.kind === 'solid' ? 1000 : estimate(n.mesh);
+            }
+            const cost = [1, n.light ? 1 : 0, n.body ? 1 : 0, faces, n.motion?.length ?? 0];
+            if (n.model) {
+                const child = costs.get(n.model) ?? count(p.models[n.model], depth + 1);
+                costs.set(n.model, child);
+                for (let i = 0; i < 5; i++) cost[i] += child[i];
+                totals[5] = Math.max(totals[5], 1 + child[5]);
+            }
+            for (let i = 0; i < 5; i++) totals[i] += copies * cost[i];
+        }
+        check(
+            totals[5] <= 13 &&
+                totals[0] <= 8192 &&
+                totals[1] <= 32 &&
+                totals[2] <= 512 &&
+                totals[3] <= 2500000 &&
+                totals[4] <= 4096,
+            'scene budget'
+        );
+        return totals;
+    };
+    for (const m of Object.values(p.models)) count(m, 0);
+    for (const s of Object.values(p.scenes)) count(s, 0);
+}
