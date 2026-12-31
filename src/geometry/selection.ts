@@ -4,7 +4,7 @@ import type { Topology } from './topology.ts';
 import type { Mesh, MeshEstimate, MeshSelection, TopologyKind, TopologySelector } from './types.ts';
 
 /** First occurrence of each undirected edge in face order. Both corners resolve to the same ID. */
-export type IndexedTopology = Topology & {
+export type IndexedTopology = Omit<Topology, 'adjacent' | 'border'> & {
     edges: number[];
     edgeIds: Uint32Array;
     loops: number[][];
@@ -25,7 +25,10 @@ export function indexed(mesh: Pick<Mesh, 'positions' | 'indices'>): IndexedTopol
     const loops = contours(t, t.boundary);
     const boundaryIds = new Int32Array(t.points.length).fill(-1);
     for (let i = 0; i < loops.length; i++) for (const id of loops[i]) boundaryIds[id] = i;
-    return { ...t, edges, edgeIds, loops, boundaryIds };
+    // The ordered half-edges are enough for queries. Do not retain both temporary
+    // neighbor lists per point for the lifetime of a prepared topology reader.
+    const { points, ids, corners, twin, first, boundary } = t;
+    return { points, ids, corners, twin, first, boundary, edges, edgeIds, loops, boundaryIds };
 }
 
 export function countKind(t: IndexedTopology, kind: TopologyKind) {

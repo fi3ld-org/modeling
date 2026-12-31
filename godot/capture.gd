@@ -1,9 +1,20 @@
 extends RefCounted
 
-# One bounded viewport image for one pose, a timeline, or an orbit. Resize each
+# One bounded viewport image for one pose, a timeline, an orbit or a replay. Resize each
 # tile before moving to the next pose, so only one full render is ever retained.
 const Observation=preload("res://observation.gd")
 const MAX_BYTES:=1572864
+
+class Sheet:
+    var total:int
+    var size:=Vector2i.ZERO
+    var tile:=Vector2i.ZERO
+    var grid:=Vector2i.ONE
+    var images:Array[Image]=[]
+    var poses:=[]
+
+    func _init(count:int)->void:
+        total=count
 
 static func layout(size:Vector2i,total:int)->Vector2i:
     var best:=Vector2i.ONE
@@ -61,54 +72,62 @@ static func pose(stage,keys:Array)->Dictionary:
     return {"time":stage.elapsed,"eye":Observation.array(camera.position),
         "target":Observation.array(stage.pivot),"points":points}
 
+static func begin_pass(stage,command:Dictionary)->Dictionary:
+    return Observation.begin_pass(stage,command.get("pass","beauty"),
+        float(command.get("span",100)),command.get("focus",""))
+
+static func collect(sheet:Sheet,stage,command:Dictionary,shot:Image,tick:=-1)->bool:
+    if not shot or shot.is_empty():return false
+    if sheet.images.is_empty():
+        sheet.size=shot.get_size()
+        sheet.grid=layout(sheet.size,sheet.total)
+        var extent:=sheet.size*sheet.grid
+        var factor:=minf(1.0,float(command.get("width",1080))/maxi(extent.x,extent.y))
+        sheet.tile=Vector2i(maxi(1,int(sheet.size.x*factor)),maxi(1,int(sheet.size.y*factor)))
+    if shot.get_size()!=sheet.size:return false
+    if sheet.tile!=sheet.size:shot.resize(sheet.tile.x,sheet.tile.y,Image.INTERPOLATE_LANCZOS)
+    sheet.images.append(shot)
+    if sheet.total>1:
+        var sample:=pose(stage,command.get("nodes",[]))
+        if tick>=0:
+            sample.tick=tick
+            sample.scene=stage.scene_id
+        sheet.poses.append(sample)
+    return true
+
+static func finish(sheet:Sheet,command:Dictionary,state:Dictionary)->Dictionary:
+    if sheet.images.size()!=sheet.total:return {"error":"Viewport unavailable or resized. Request a new frame."}
+    state.passName=command.get("pass","beauty")
+    state.frame=encode(sheet.images,sheet.grid,command.get("encoding","jpg")=="png")
+    if state.frame.is_empty():return {"error":"The requested image could not be encoded."}
+    if sheet.total>1:
+        var final_size:=sheet.images[0].get_size()
+        state.sheet={"columns":sheet.grid.x,"rows":sheet.grid.y,"tile":[final_size.x,final_size.y],
+            "nodes":command.get("nodes",[]),"poses":sheet.poses}
+    if state.passName=="mask":
+        if sheet.total==1:state.silhouette=Observation.silhouette(sheet.images[0])
+        else:
+            for i in sheet.total:sheet.poses[i].silhouette=Observation.silhouette(sheet.images[i])
+    return state
+
 static func take(stage,command:Dictionary)->Dictionary:
     var times:Array=command.get("times",[])
     var orbit:=int(command.get("turntable",0))
     var total:=maxi(1,maxi(times.size(),orbit))
-    var limit:=int(command.get("width",1080))
+    var sheet:=Sheet.new(total)
     var camera:Camera3D=stage.camera
     var eye:=camera.position
     var target:Vector3=stage.pivot
-    var keys:Array=command.get("nodes",[])
-    var viewport:=camera.get_viewport()
-    var images:Array[Image]=[]
-    var poses:=[]
-    var tile:=Vector2i.ZERO
-    var grid:=Vector2i.ONE
     var state:={}
-    var pass_type:String=command.get("pass","beauty")
-    var overrides:=Observation.begin_pass(stage,pass_type,float(command.get("span",100)),command.get("focus",""))
-    var size:=Vector2i.ZERO
+    var overrides:=begin_pass(stage,command)
     for i in total:
         if not times.is_empty():stage.set_clock(float(times[i]))
         if orbit:stage.face(target+(eye-target).rotated(Vector3.UP,TAU*i/orbit),target)
         await RenderingServer.frame_post_draw
-        var shot:=viewport.get_texture().get_image()
-        if shot==null or shot.is_empty():break
-        if not i:
-            size=shot.get_size()
-            grid=layout(size,total)
-            var extent:=size*grid
-            var factor:=minf(1.0,float(limit)/maxi(extent.x,extent.y))
-            tile=Vector2i(maxi(1,int(size.x*factor)),maxi(1,int(size.y*factor)))
-        if shot.get_size()!=size:break
-        if tile!=size:shot.resize(tile.x,tile.y,Image.INTERPOLATE_LANCZOS)
-        images.append(shot)
-        if total>1:poses.append(pose(stage,keys))
+        if not collect(sheet,stage,command,stage.viewport_image()):break
         if (orbit and i==0) or (not orbit and i==total-1):
-            state=Observation.snapshot(stage,keys)
+            state=Observation.snapshot(stage,command.get("nodes",[]))
             if command.has("pixel"):state.hit=Observation.pick(stage,command.pixel)
     if orbit:stage.face(eye,target)
     Observation.end_pass(overrides)
-    if images.size()!=total:return {"error":"Viewport unavailable or resized. Request a new frame."}
-    state.passName=pass_type
-    state.frame=encode(images,grid,command.get("encoding","jpg")=="png")
-    if state.frame.is_empty():return {"error":"The requested image could not be encoded."}
-    if total>1:
-        var final_size:=images[0].get_size()
-        state.sheet={"columns":grid.x,"rows":grid.y,"tile":[final_size.x,final_size.y],"nodes":keys,"poses":poses}
-    if pass_type=="mask":
-        if total==1:state.silhouette=Observation.silhouette(images[0])
-        else:
-            for i in total:poses[i].silhouette=Observation.silhouette(images[i])
-    return state
+    return finish(sheet,command,state)

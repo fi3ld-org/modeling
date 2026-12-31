@@ -1,3 +1,4 @@
+import { planCage } from './cage.ts';
 import { border, extrude } from './extrude.ts';
 import { box, plane, sphere, torus } from './primitives.ts';
 import { lathe, loft } from './rings.ts';
@@ -18,7 +19,12 @@ import {
     tuple,
 } from './validation.ts';
 
-type Plan = { estimate: MeshEstimate; create: () => Surface };
+type Plan = {
+    estimate: MeshEstimate;
+    create: () => Surface;
+    boundary?: number;
+    renderEdges?: number;
+};
 
 function gridSize(columns: number, rows: number, faces = 1): MeshEstimate {
     return measure(faces * (columns + 1) * (rows + 1), 2 * columns * rows * faces);
@@ -62,6 +68,9 @@ export function planShape(recipe: Geometry): Plan {
         fields(recipe, 'kind modifiers ' + names);
     }
     switch (recipe.kind) {
+        case 'cage':
+            shape('positions quads levels creases cornerUVs');
+            return planCage(recipe);
         case 'box': {
             shape('size bevel segments');
             const { size, bevel = 0, segments = bevel ? 3 : 1 } = recipe;

@@ -25,6 +25,7 @@ import type {
 
 const PREVIEW = 12;
 const PAGE_CHARACTERS = 11_600;
+type Attributes = Pick<Mesh, 'uvs' | 'normals'> & { indices: ArrayLike<number> };
 
 function adjacent(
     t: IndexedTopology,
@@ -79,7 +80,7 @@ function adjacent(
     return corners.filter((i) => t.twin[i] >= 0).map((i) => Math.floor(t.twin[i] / 3));
 }
 
-function uv(mesh: Mesh, id: number): Point2 {
+function uv(mesh: Attributes, id: number): Point2 {
     return [mesh.uvs[id * 2], mesh.uvs[id * 2 + 1]];
 }
 
@@ -89,8 +90,14 @@ function differs(values: number[], a: number, b: number, size: number) {
     return false;
 }
 
-function readItem(mesh: Mesh, t: IndexedTopology, kind: TopologyKind, id: number): TopologyItem {
+function readItem(
+    mesh: Attributes,
+    t: IndexedTopology,
+    kind: TopologyKind,
+    id: number
+): TopologyItem {
     const vertices = elementVertices(t, kind, id);
+    const point = (index: number): Point3 => [...t.points[index]];
     switch (kind) {
         case 'vertex': {
             const ring = incident(t, id);
@@ -98,7 +105,7 @@ function readItem(mesh: Mesh, t: IndexedTopology, kind: TopologyKind, id: number
             return {
                 kind,
                 id,
-                position: t.points[id],
+                position: point(id),
                 boundary: t.boundaryIds[id] === -1 ? null : t.boundaryIds[id],
                 valence: ring.edges.length,
                 neighbors: ring.vertices.slice(0, PREVIEW),
@@ -113,7 +120,7 @@ function readItem(mesh: Mesh, t: IndexedTopology, kind: TopologyKind, id: number
         case 'edge': {
             const i = t.edges[id],
                 j = t.twin[i];
-            const positions = vertices.map((v) => t.points[v]);
+            const positions = vertices.map(point);
             const pairs =
                 j === -1
                     ? []
@@ -145,7 +152,7 @@ function readItem(mesh: Mesh, t: IndexedTopology, kind: TopologyKind, id: number
                 id,
                 vertices,
                 renderVertices,
-                positions: vertices.map((v) => t.points[v]),
+                positions: vertices.map(point),
                 uvs: renderVertices.map((i) => uv(mesh, i)),
                 normal,
                 area: length / 2,
@@ -179,7 +186,26 @@ function readItem(mesh: Mesh, t: IndexedTopology, kind: TopologyKind, id: number
 export function inspectTopology(mesh: Mesh, selector: TopologySelector = {}): TopologyPage {
     validateTopologySelector(selector);
     checkMesh(mesh);
+    return page(mesh, indexed(mesh), selector);
+}
+
+/** Snapshot once for related queries. Neither later edits to the source buffers nor changes to a
+ * returned page can affect the private index. Prepare a fresh reader for a new mesh revision. */
+export function prepareTopology(mesh: Mesh): (selector?: TopologySelector) => TopologyPage {
+    checkMesh(mesh);
     const t = indexed(mesh);
+    const snapshot: Attributes = {
+        indices: Uint32Array.from(mesh.indices),
+        normals: Array.from(mesh.normals),
+        uvs: Array.from(mesh.uvs),
+    };
+    return (selector = {}) => {
+        validateTopologySelector(selector);
+        return page(snapshot, t, selector);
+    };
+}
+
+function page(mesh: Attributes, t: IndexedTopology, selector: TopologySelector): TopologyPage {
     const { kind = 'face', around, offset = 0, limit = 8 } = selector;
     const capacity = countKind(t, kind);
     if (selector.ids) checkIds(selector.ids, capacity);

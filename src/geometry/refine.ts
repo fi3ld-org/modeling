@@ -1,6 +1,7 @@
-import { edgeKey, offset } from './math.ts';
+import { cross, dot, edgeKey, offset } from './math.ts';
 import { vertex, weldForShading } from './surface.ts';
 import { previous, setPoints, topology, verifyTopology } from './topology.ts';
+import { requireValue } from './validation.ts';
 import type { Topology } from './topology.ts';
 import type { Point3 } from './types.ts';
 import type { Surface } from './surface.ts';
@@ -28,6 +29,20 @@ function odd(t: Topology, i: number, a: number, b: number): Point3 {
     if (j === -1) return offset([0, 0, 0], sum, 0.5);
     const across = offset(t.points[t.corners[previous(i)]], t.points[t.corners[previous(j)]]);
     return offset(offset([0, 0, 0], sum, 3 / 8), across, 1 / 8);
+}
+
+/** A linear split may round a midpoint outside a thin source triangle at renderer precision. */
+function renderedNormal(p: number[], indices: number[], i: number): Point3 {
+    const a = 3 * indices[i],
+        b = 3 * indices[i + 1],
+        c = 3 * indices[i + 2];
+    const x = Math.fround(p[a]),
+        y = Math.fround(p[a + 1]),
+        z = Math.fround(p[a + 2]);
+    return cross(
+        [Math.fround(p[b]) - x, Math.fround(p[b + 1]) - y, Math.fround(p[b + 2]) - z],
+        [Math.fround(p[c]) - x, Math.fround(p[c + 1]) - y, Math.fround(p[c + 2]) - z]
+    );
 }
 
 /** Split a render edge once per UV island. Loop samples all stencils before moving old vertices. */
@@ -72,6 +87,15 @@ export function subdivide(out: Surface, loop: boolean) {
             bc = midpoint(b, c, i + 1),
             ca = midpoint(c, a, i + 2);
         out.indices.push(a, ab, ca, ab, b, bc, ca, bc, c, ab, bc, ca);
+        if (!t) {
+            const before = renderedNormal(positions, indices, i);
+            for (let child = out.indices.length - 12; child < out.indices.length; child += 3) {
+                requireValue(
+                    dot(before, renderedNormal(positions, out.indices, child)) > 0,
+                    'Subdivision would collapse or invert face ' + i / 3 + ' at render precision'
+                );
+            }
+        }
     }
     if (t) {
         setPoints(

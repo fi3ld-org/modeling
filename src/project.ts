@@ -2,6 +2,7 @@ import { check, finiteJson, id, only, reference, transform } from './checks.ts';
 import type { Collection, Edit, Project } from './types.ts';
 import { validateProject } from './validate.ts';
 import { validateSkin } from './skin.ts';
+import { applyCageEdit } from './controlCage.ts';
 
 export function emptyProject(): Project {
     return {
@@ -158,6 +159,9 @@ export function editProject(project: Project, edits: readonly Edit[]): Project {
                 }
                 break;
             }
+            case 'cage':
+                applyCageEdit(next, step);
+                break;
             case 'modifier':
             case 'removeModifier': {
                 only(

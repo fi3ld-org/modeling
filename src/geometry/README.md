@@ -48,10 +48,60 @@ are positive unless a pole or zero bevel is explicitly allowed. Segment counts a
 | `tube`     | Sweep a circle along XYZ `path` points. Supply one `radius` or one per point. Smooth bends use parallel transport. Use `closed: true` to join the ends without duplicating the first point. Do not reverse direction at a point. |
 | `extrude`  | A simple XY `polygon` in either winding and full `depth` centered on Z. Concavities are allowed. Omit repeated, collinear and closing corners. Holes can be cut later with a solid subtraction.                                  |
 | `mesh`     | Explicit indexed `positions` and `indices`. Optional `uvs` defaults to zero. Duplicate vertices for hard edges.                                                                                                                  |
+| `cage`     | Indexed quad control net with Catmull–Clark `levels`, optional `creases` and per-corner `cornerUVs`. See [control cages](#control-cages).                                                                                        |
 
 Circular shapes default to 32 segments. Open tubes, lofts and lathes have flat end caps
 unless `capped` is false. Use `steps` to interpolate more rows per control interval on a loft
 or tube. Its default of one connects the indicated rows directly. Closed tubes have no caps.
+
+## Control cages
+
+Use a cage to reshape a curved part by moving a few controls. Supply XYZ triples in the flat
+`positions` array and four zero-based position IDs per quad in `quads`. Each shared edge runs
+in opposite directions in the two incident faces. An open surface is allowed. Each control
+point must be used, unique at float32 precision and part of one connected fan. A warped
+quad is valid when its projection along the area normal remains strictly convex.
+
+The following two panels form a folded sheet. Move the two controls on their shared edge
+to change the fold. Remove `creases` to round it. The shared UVs keep a texture continuous
+in both versions.
+
+```ts
+import { buildMesh, pickMesh, type Cage } from '@fi3ld-org/modeling/geometry';
+
+const sheet: Cage = {
+    kind: 'cage',
+    positions: [0, 0, 0, 1, 0, 0, 2, 0, 1, 0, 1, 0, 1, 1, 0, 2, 1, 1],
+    quads: [0, 1, 4, 3, 1, 2, 5, 4],
+    levels: 2,
+    creases: [[1, 4]],
+    cornerUVs: [0, 0, 0.5, 0, 0.5, 1, 0, 1, 0.5, 0, 1, 0, 1, 1, 0.5, 1],
+};
+const hit = pickMesh(buildMesh(sheet), [1.5, 0.5, 3], [0, 0, -1]);
+if (hit) {
+    const quad = Math.floor(hit.triangle / (2 * 4 ** sheet.levels));
+    console.log(quad, sheet.quads.slice(4 * quad, 4 * quad + 4)); // 1, [1, 2, 5, 4]
+}
+```
+
+Set `levels` from zero to four. Level zero triangulates the authored quads directly. Each
+additional level makes four child quads per parent. It applies the Catmull–Clark vertex,
+edge and face rules to the complete quad net before inserting render diagonals. The first
+welded points retain the control IDs at each level, though their evaluated positions can
+move. Each control face owns a contiguous range of triangles, as shown above. Subsequent
+modifiers run on the triangles. Reinspect the result after any change to connectivity or
+face order before using triangle IDs. Edit the control coordinates for a reusable change to
+the underlying net.
+
+Each crease is an unordered pair of control point IDs that already share an edge. Hard edges
+remain sharp through every level. Open boundaries also use the sharp rule. Edge points are
+midpoints along a crease. Two hard edges at a point use a cubic 1:6:1 boundary mask. Three or
+more pin the point. A single crease ending at an interior point blends into a smooth fan.
+
+`cornerUVs` supplies eight numbers per quad in the same order as `quads`. It defaults to a
+unit square per face. Bilinear interpolation refines each chart independently. UV splits
+retain smooth normals across uncreased edges. A sharp edge can have continuous UVs. Controls
+remain shared across all of these render copies.
 
 ## Modifiers
 
@@ -162,6 +212,11 @@ Pages contain `counts` for the whole mesh, a filtered `total`, `offset`, `items`
 before loading the mesh with `validateTopologySelector(value)`. The read also verifies the
 actual IDs and manifold connectivity. Each explicit ID list allows 1 to 256 distinct elements.
 
+For repeated queries on the same revision, call `const read = prepareTopology(mesh)` once
+and use `read(selector)` for each page. The reader indexes a private snapshot. Changing the
+mesh or mutating a returned page leaves other reads unchanged. Prepare a new reader when
+you want to inspect a later revision.
+
 - `transformSelection` accepts a `selection` with `kind` and `ids`. It transforms all welded
   points in the selection once. Apply positive XYZ `scale` around an optional `pivot` (the
   unique point centroid by default), then YXZ Euler `rotation` in radians and `translation`.
@@ -244,9 +299,12 @@ or disconnected vertex fans cause an error. Rebuild from the original recipe to 
 ## Budgets and inspection
 
 Preflight with `estimateMesh` before generating a collection of shapes. It checks recipe structure,
-bounds and worst-case vertex and triangle counts. Subdivision conservatively counts three new
-vertices per triangle. The byte estimate assumes eight float32 attributes per vertex and three
-uint32 indices per triangle. JavaScript arrays and intermediate working memory require more space.
+bounds and worst-case vertex and triangle counts. Subdivision counts shared render edges on
+rectangular charts and control cages. Unresolved connectivity allows up to three new vertices
+per triangle. A cage at level L produces 2 × 4^L triangles per input quad. Each UV chart edge
+gains 2^L − 1 samples and each face gains (2^L − 1)² interior points. The byte estimate assumes
+eight float32 attributes per vertex and three uint32 indices per triangle. JavaScript arrays
+and intermediate working memory require more space.
 
 A recipe allows at most 65,536 vertices, 131,072 triangles, eight modifiers, 256 points per
 profile, path or polygon, 256 intervals per grid dimension and 32 interpolated steps per

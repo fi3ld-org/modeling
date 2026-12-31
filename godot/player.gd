@@ -2,10 +2,12 @@ extends "res://stage.gd"
 
 const Observation=preload("res://observation.gd")
 const Capture=preload("res://capture.gd")
+const Replay=preload("res://replay.gd")
 var bridge
 var callback
 var commands:=[]
 var pending:={}
+var replay:Replay
 var remaining:=0
 var sequence:=[]
 var segment:=0
@@ -126,6 +128,39 @@ func compose(command:Dictionary)->bool:
     if command.has("position"):aim(command)
     return true
 
+func viewport_image()->Image:
+    return camera.get_viewport().get_texture().get_image()
+
+func release_replay()->void:
+    if RenderingServer.frame_post_draw.is_connected(capture_tick):
+        RenderingServer.frame_post_draw.disconnect(capture_tick)
+    replay.restore()
+    replay=null
+
+func _exit_tree()->void:
+    if replay:release_replay()
+
+func finish_replay(error:="")->void:
+    var command:=pending
+    var sheet:=replay.sheet
+    release_replay()
+    pending={}
+    remaining=0
+    sequence=[]
+    running(false)
+    var state:Dictionary
+    if error.is_empty():
+        state=Capture.finish(sheet,command,Observation.snapshot(self,command.get("nodes",[])))
+        if not trace.is_empty():state.samples=trace.duplicate()
+    else:state={"error":error}
+    trace.clear()
+    answer(command,state)
+
+func capture_tick()->void:
+    if not replay.collect(self,viewport_image(),total_ticks-remaining):
+        finish_replay("Viewport unavailable or resized. Request a new frame.")
+    elif remaining==0:finish_replay()
+
 func frame(command:Dictionary)->void:
     var resume:=play and not command.has("times")
     running(false)
@@ -138,6 +173,9 @@ func frame(command:Dictionary)->void:
 
 func handle(command:Dictionary)->void:
     busy=true
+    if command.has("ticks") and not Replay.valid(command):
+        answer(command,{"error":"Use 2 to 8 increasing replay ticks ending at the sequence length."})
+        return
     var op:String=command.op
     if op=="load":
         if not open_data(command):
@@ -173,7 +211,9 @@ func handle(command:Dictionary)->void:
         for input in sequence:total_ticks+=int(input.steps)
         remaining=total_ticks
         rate=int(command.get("pace",1))
-        if rate>1:
+        if command.has("ticks"):
+            replay=Replay.new(command,rate)
+        elif rate>1:
             # Increase both settings to retain exactly 1/60 s per physics tick.
             Engine.max_physics_steps_per_frame=8*rate
             Engine.physics_ticks_per_second=60*rate
@@ -193,11 +233,18 @@ func _process(_delta:float)->void:
     last_frame=now
     if not busy and not commands.is_empty():
         handle(commands.pop_front())
+    if replay and replay.prepare(self,total_ticks-remaining):
+        RenderingServer.frame_post_draw.connect(capture_tick,CONNECT_ONE_SHOT)
     if redraws>0:redraws-=1
     update_activity()
 
 func _physics_process(dt:float)->void:
     if not play or not container:return
+    if replay and total_ticks-remaining>=replay.next_tick():
+        # A forced fixed-fps host may ignore the per-frame step limit. Never
+        # label a later image with an earlier tick.
+        finish_replay("The renderer skipped a requested replay tick.")
+        return
     var axis:=Vector2.ZERO
     var lift:=0.0
     var jump:=false
@@ -240,6 +287,11 @@ func _physics_process(dt:float)->void:
             if game:sample.player=Observation.array(game.subject.position)
             trace.append(sample)
         if remaining==0:
+            if replay:
+                # The last render can be delayed by a background viewport.
+                replay.restore_timing()
+                running(false)
+                return
             if rate>1:
                 Engine.time_scale=1.0
                 Engine.physics_ticks_per_second=60

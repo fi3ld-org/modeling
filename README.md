@@ -92,6 +92,41 @@ For a selected triangle, use
 The result names adjacent elements on the full mesh and distinguishes welded
 vertices from copies along material, UV and normal seams. Each modifier addresses
 the result of the preceding step. Inspect again after changing topology.
+For several questions about the same mesh, use `const query = prepareTopology(mesh)`
+and pass each selector to `query`. Rebuild the index when the mesh changes.
+
+For soft surfaces, keep the original quadrilaterals in a control cage. At each
+Catmull–Clark level every quad becomes four. Each group of resulting triangles
+retains the parent quad's identity. This lets a client select a finished surface
+and edit a handful of control points instead of rewriting its whole mesh.
+
+```ts
+const panel = {
+    kind: 'cage' as const, levels: 2 as const,
+    positions: [-1,-1,0, 1,-1,0, 1,1,0, -1,1,0],
+    quads: [0,1,2,3]
+}
+const project = editProject(emptyProject(), [
+    {op:'put', collection:'meshes', id:'panel', value:panel}
+])
+const hit = pickMesh(buildMesh(panel), [0,0,3], [0,0,-1])
+const quad = hit && cageAtTriangle(panel, hit.triangle)
+if (quad) {
+    const vertex = quad.points[2]
+    const next = editProject(project, [
+        {op:'cage', id:'panel', points:[[vertex.id,1,1,0.3]], uv:[[quad.id,2,0.8,1]]}
+    ])
+    console.log(next.meshes.panel)
+}
+```
+
+Use the named exports from this package. In a cage edit, `points` specifies
+absolute XYZ positions in local space. The first two fields of a UV edit
+are the quad ID and corner (0 to 3). Mark a crease with `crease:[[a,b]]` using
+the two ends of an edge. Use `smooth:[[a,b]]` to remove that mark. Choose levels
+0 to 4. Remove painted weights before changing resolution and repaint afterwards.
+When a modifier can reorder faces, `cageAtTriangle` leaves the mapping undefined.
+Read the authored net directly with `inspectCage(panel, {kind:'point',ids:[2,3]})`.
 
 To let Godot draw a simpler mesh at a distance, apply
 `{op: 'levels', id: 'hoop', value: [{ratio: 0.5, error: 0.01}, {ratio: 0.25, error: 0.03}]}`.
@@ -114,6 +149,15 @@ For a reversible switch, set `key: 'action'`, `repeat: true`, `toggle: ['lamp']`
 and `until: 'aligned'`. A second cue named `aligned` can test
 `visible: ['lamp', 'lens']` and reveal an exit. Replay from the entry to
 reproduce the sequence of inputs and scene transitions.
+
+In the player, send a `frame` request with a `sequence` of inputs and optional
+`ticks`. For example, `sequence:[{steps:60,jump:true}], ticks:[0,1,30,60]`
+produces four views of one jump from a single physics run. Positions in
+`sheet.poses` correspond to the same fixed steps as the trajectory. The clock
+uses 60 ticks per second even in accelerated playback. Supply two to eight
+increasing ticks from zero to the last step, including the last step. A cue
+can change the scene and reset its local time. Each pose reports both the
+input tick and local time. The player pauses on the last pose.
 
 Use `aim: {target: 'beacon'}` to aim the local negative Z axis. Set
 `yawOnly: true` inside `aim` to turn about the parent's Y axis. An arm root

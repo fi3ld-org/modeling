@@ -61,10 +61,16 @@ function boundaryLimit(recipe: Geometry, size: MeshEstimate) {
 export function estimateModifiers(
     size: MeshEstimate,
     recipe: Geometry,
-    modifiers: Modifier[]
+    modifiers: Modifier[],
+    topology?: { boundary?: number; renderEdges?: number }
 ): MeshEstimate {
     list(modifiers, 0, 8);
-    let boundary = boundaryLimit(recipe, size);
+    let boundary = topology?.boundary ?? boundaryLimit(recipe, size);
+    // Every rectangular chart satisfies V-E+F=1. The box has six independent charts.
+    const charts =
+        recipe.kind === 'box' ? 6 : recipe.kind === 'torus' || recipe.kind === 'plane' ? 1 : 0;
+    let renderEdges =
+        topology?.renderEdges ?? (charts ? size.vertices + size.triangles - charts : undefined);
     let work = 0;
     for (const modifier of modifiers) {
         requireValue(modifier && typeof modifier === 'object', 'Expected a modifier');
@@ -74,8 +80,11 @@ export function estimateModifiers(
                 fields(modifier, 'kind levels');
                 count(modifier.levels, 1, 4);
                 for (let i = 0; i < modifier.levels; i++) {
-                    // There can be three previously unseen edge midpoints per face.
-                    size = measure(size.vertices + 3 * size.triangles, 4 * size.triangles);
+                    // Each render edge adds one midpoint. If a custom topology is unknown,
+                    // allow every corner to need a new midpoint.
+                    const edges = renderEdges ?? 3 * size.triangles;
+                    renderEdges = 2 * edges + 3 * size.triangles;
+                    size = measure(size.vertices + edges, 4 * size.triangles);
                     boundary *= 2;
                 }
                 break;
@@ -86,11 +95,13 @@ export function estimateModifiers(
                 requireValue(boundary > 0, 'Solidify requires an open boundary');
                 size = measure(2 * size.vertices + 4 * boundary, 2 * size.triangles + 2 * boundary);
                 boundary = 0;
+                renderEdges = undefined;
                 break;
             }
             case 'extrudeRegion':
                 fields(modifier, 'kind triangle distance inset');
                 size = estimateRegion(size, modifier.triangle, modifier.distance, modifier.inset);
+                renderEdges = undefined;
                 break;
             case 'sculpt':
                 fields(modifier, 'kind strokes symmetry');
@@ -129,6 +140,7 @@ export function estimateModifiers(
                 break;
             default:
                 ({ size, boundary } = estimateEdit(size, boundary, modifier));
+                if (modifier.kind !== 'transformSelection') renderEdges = undefined;
         }
     }
     return size;

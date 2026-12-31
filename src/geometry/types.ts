@@ -129,7 +129,19 @@ export type Modifier =
     | { kind: 'extrudeRegion'; triangle: number; distance: number; inset?: number }
     | { kind: 'displace'; amplitude: number; frequency: number; seed?: number };
 
+/** A quad control net. Vertex IDs address positions. UV pairs follow the four corners of each face. */
+export type Cage = {
+    kind: 'cage';
+    positions: number[];
+    quads: number[];
+    levels: 0 | 1 | 2 | 3 | 4;
+    creases?: [number, number][];
+    cornerUVs?: number[];
+    modifiers?: Modifier[];
+};
+
 type Shape =
+    | Cage
     | { kind: 'box'; size: Point3; bevel?: number; segments?: number }
     | { kind: 'sphere'; radius: number; segments?: number; rings?: number }
     | { kind: 'cylinder'; radius: number; height: number; topRadius?: number; segments?: number }

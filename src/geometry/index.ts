@@ -7,6 +7,7 @@ export type {
     Axis,
     Bounds,
     Brush,
+    Cage,
     Geometry,
     Mesh,
     MeshEstimate,
@@ -26,13 +27,17 @@ export type {
 export { MAX_TRIANGLES, MAX_VERTICES } from './validation.ts';
 export { inspectMesh } from './inspect.ts';
 export { pickMesh } from './pick.ts';
-export { inspectTopology } from './query.ts';
+export { inspectTopology, prepareTopology } from './query.ts';
 export { validateTopologySelector } from './selection.ts';
 
 function plan(recipe: Geometry) {
-    const { create, estimate } = planShape(recipe);
+    const shape = planShape(recipe);
     const { modifiers = [] } = recipe;
-    return { create, modifiers, estimate: estimateModifiers(estimate, recipe, modifiers) };
+    return {
+        create: shape.create,
+        modifiers,
+        estimate: estimateModifiers(shape.estimate, recipe, modifiers, shape),
+    };
 }
 
 /** Validate the recipe and reserve its worst-case size before allocating mesh buffers. */
