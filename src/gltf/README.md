@@ -27,7 +27,11 @@ const bytes = exportGlb(compiled, 'main');
   normals when present. Tangents split mirrored corners while keeping morph deltas and
   skin influences aligned. Material factors, normal scale, opacity and double-sided settings
   survive export. The relevant extensions are `KHR_materials_clearcoat`, `KHR_texture_transform`,
-  `KHR_materials_unlit` and `KHR_materials_emissive_strength`. Keep the original texture
+  `KHR_materials_unlit`, `KHR_materials_emissive_strength`, `KHR_materials_transmission`
+  and [`KHR_materials_ior`](https://github.com/KhronosGroup/glTF/blob/main/extensions/2.0/Khronos/KHR_materials_ior/README.md).
+  Opacity controls alpha coverage independently of transmitted light. Without
+  a volume extension these are thin surfaces. A viewer may show different
+  magnification than the closed mesh in a still. Keep the original texture
   credit with a distribution. Relief from the player's height map stays in the source.
 - The camera exports its initial pose and keyed position and target motion. Field of view
   stays fixed. Orthographic cameras use square framing. Sun and point lights use

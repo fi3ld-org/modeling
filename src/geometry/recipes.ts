@@ -4,6 +4,7 @@ import { planNurbs } from './nurbs.ts';
 import { border, extrude } from './extrude.ts';
 import { box, dome, plane, sphere, torus } from './primitives.ts';
 import { lathe, loft } from './rings.ts';
+import { planRevolve } from './revolve.ts';
 import { tube } from './tube.ts';
 import type { Surface } from './surface.ts';
 import type { Geometry, MeshEstimate, Point2, Point3 } from './types.ts';
@@ -122,6 +123,8 @@ export function planShape(recipe: Geometry): Plan {
             return planNurbs(recipe);
         case 'cage':
             return planCage(recipe);
+        case 'revolve':
+            return planRevolve(recipe);
         case 'box': {
             shape('size bevel segments');
             const { size, bevel = 0, segments = bevel ? 3 : 1 } = recipe;

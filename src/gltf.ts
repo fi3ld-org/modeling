@@ -31,6 +31,9 @@ function materialData(m: Material, texture: Maps) {
               };
     const extensions: Record<string, object> = {};
     if (m.unlit) extensions.KHR_materials_unlit = {};
+    if (m.transmission !== undefined)
+        extensions.KHR_materials_transmission = { transmissionFactor: m.transmission };
+    if (m.ior !== undefined) extensions.KHR_materials_ior = { ior: m.ior };
     if (m.coat !== undefined)
         extensions.KHR_materials_clearcoat = {
             clearcoatFactor: m.coat,

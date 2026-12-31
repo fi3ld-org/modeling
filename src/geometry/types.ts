@@ -251,6 +251,17 @@ type Shape =
     | { kind: 'torus'; radius: number; tube: number; segments?: number; rings?: number }
     | { kind: 'plane'; size: Point2; segments?: number; rings?: number }
     | { kind: 'lathe'; profile: Point2[]; segments?: number; capped?: boolean }
+    | {
+          kind: 'revolve';
+          /** Closed cross-section of [radius, axial position] pairs in either winding. */
+          profile: Point2[];
+          segments?: number;
+          axis?: Axis;
+          start?: number;
+          angle?: number;
+          /** Hard corners by authored profile index. Omit for all, [] for none. */
+          creases?: number[];
+      }
     | { kind: 'loft'; sections: Section[]; segments?: number; steps?: number; capped?: boolean }
     | { kind: 'extrude'; polygon: Point2[]; depth: number }
     | {

@@ -21,7 +21,6 @@ var screen:=SubViewport.new()
 var film:=Camera3D.new()
 var config:Dictionary
 var frames:=[]
-var drawing:={}
 var key:=0
 
 func _initialize()->void:
@@ -30,6 +29,9 @@ func _initialize()->void:
     # physics bodies between samples, even at non-divisor frame rates.
     paused=true
     if not config.trace:
+        # A hidden or occluded display can skip draws while fixed ticks
+        # continue. Drive the offscreen viewport only for scheduled samples.
+        RenderingServer.render_loop_enabled=false
         root.set_flag(Window.FLAG_NO_FOCUS,true)
         root.set_flag(Window.FLAG_MOUSE_PASSTHROUGH,true)
         root.transparent_bg=true
@@ -72,20 +74,23 @@ func frame_camera(at:float)->Dictionary:
     else:result.fov=film.fov
     return result
 
-func collect()->void:
-    if drawing.is_empty() or drawing.tick!=stage.steps or drawing.scene!=stage.scene_id:
+func collect(frame:Dictionary)->bool:
+    screen.render_target_update_mode=SubViewport.UPDATE_ONCE
+    film.force_update_transform()
+    RenderingServer.force_draw(false,1.0/float(config.fps))
+    if frame.tick!=stage.steps or frame.scene!=stage.scene_id:
         push_error("The movie viewport missed a physics tick")
-        return
+        return false
     var image:=screen.get_texture().get_image()
     if not image or image.is_empty() or image.get_size()!=screen.size:
         push_error("The movie viewport did not render at the requested size")
-        return
+        return false
     var path:="res://frame-%06d.png"%frames.size()
     if FileAccess.file_exists(path) or image.save_png(path)!=OK:
         push_error("Could not save a new PNG frame")
-        return
-    frames.append(drawing)
-    drawing={}
+        return false
+    frames.append(frame)
+    return true
 
 func finish()->void:
     var stream:=FileAccess.open("res://movie-result.json",FileAccess.WRITE)
@@ -98,9 +103,6 @@ func finish()->void:
 func _process(_delta:float)->bool:
     if not stage.container or not film.is_current() or screen.size!=Vector2i(config.width,config.height):
         push_error("Could not prepare the movie stage")
-        return true
-    if not drawing.is_empty():
-        push_error("Missing movie draw callback")
         return true
     if frames.size()==config.ticks.size():
         finish()
@@ -119,9 +121,6 @@ func _process(_delta:float)->bool:
             "camera":frame_camera(at)}
         if stage.game:frame.player=Observation.array(stage.game.subject.position)
         if config.trace:frames.append(frame)
-        else:
-            drawing=frame
-            screen.render_target_update_mode=SubViewport.UPDATE_ONCE
-            RenderingServer.frame_post_draw.connect(collect,CONNECT_ONE_SHOT)
+        elif not collect(frame):return true
     paused=false
     return false

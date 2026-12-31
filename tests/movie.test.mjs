@@ -143,6 +143,55 @@ test('movie never overwrites an existing destination and abandons an empty faile
     assert.deepEqual(readdirSync(dir), ['frame-000000.png']);
 });
 
+test(
+    'a graphical recording keeps every pose, including when started between frames',
+    { skip: !process.env.GODOT || process.env.GODOT_MOVIE !== '1' },
+    async (t) => {
+        const root = mkdtempSync(join(tmpdir(), 'fi3ld-film-'));
+        t.after(() => rmSync(root, { recursive: true, force: true }));
+        const p = emptyProject();
+        p.meshes.marker = { kind: 'box', size: [0.34, 0.4, 0.32] };
+        p.materials.mark = { color: '#fcca32', unlit: true };
+        p.scenes.main = {
+            camera: { position: [0, 0, 5], target: [0, 0, 0], orthographic: 3 },
+            nodes: { bob: { mesh: 'marker', material: 'mark' } },
+            clips: ['move'],
+        };
+        p.clips.move = {
+            duration: 0.5,
+            tracks: [
+                {
+                    node: 'bob',
+                    property: 'position',
+                    keys: [
+                        [0, -1.5, 0, 0],
+                        [0.5, 1.5, 0, 0],
+                    ],
+                },
+            ],
+        };
+        const project = await compileProject(p);
+        const options = { width: 96, height: 72, fps: 24, length: 0.5 };
+        function shoot(name, settings) {
+            const out = join(root, name);
+            const report = renderMovie(project, out, settings);
+            const traced = traceMovie(project, settings);
+            const frames = report.frames.map((frame) => {
+                const copy = { ...frame };
+                delete copy.file;
+                return copy;
+            });
+            assert.deepEqual(frames, traced.frames);
+            return report.frames.map((frame) => readFileSync(join(out, frame.file), 'base64'));
+        }
+        const full = shoot('all', options);
+        assert.equal(full.length, 12);
+        assert.equal(new Set(full).size, 12);
+        const cut = shoot('cut', { ...options, start: 0.25, length: 0.25 });
+        assert.deepEqual(cut, full.slice(6));
+    }
+);
+
 const native = { skip: !process.env.GODOT };
 test(
     'recorded and neutral scenes follow the same live rigid body as an uninterrupted trace',

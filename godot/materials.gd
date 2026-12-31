@@ -111,6 +111,19 @@ static func build(m:Dictionary,maps:Dictionary) -> Material:
             mat.heightmap_scale=float(m.heightScale)
     mat.roughness=m.get("roughness",1.0 if mapped else 0.7)
     mat.metallic=m.get("metallic",1.0 if mapped else 0.0)
+    if m.has("transmission"):
+        # Godot Compatibility uses F0 = 0.16 * specular². Screen-space
+        # refraction has a UV displacement rather than a second surface.
+        # Keep coverage separate on disk and in ray-traced/offline exports.
+        var ior:=float(m.get("ior",1.5))
+        var coverage:=mat.albedo_color.a
+        var transmission:=float(m.transmission)
+        if not mapped:transmission*=1.0-mat.metallic
+        mat.metallic_specular=clampf(2.5*(ior-1.0)/(ior+1.0),0.0,1.0)
+        if coverage>0.0 and transmission>0.0:
+            mat.albedo_color.a=coverage*(1.0-transmission)
+            mat.refraction_enabled=true
+            mat.refraction_scale=0.15*(1.0-1.0/ior)*coverage
     if m.has("coat"):
         mat.clearcoat_enabled=true
         mat.clearcoat=float(m.coat)
@@ -121,7 +134,8 @@ static func build(m:Dictionary,maps:Dictionary) -> Material:
         mat.emission_energy_multiplier=m.get("energy",1.0)
     if m.get("doubleSided",false): mat.cull_mode=BaseMaterial3D.CULL_DISABLED
     if m.get("unlit",false): mat.shading_mode=BaseMaterial3D.SHADING_MODE_UNSHADED
-    if mat.albedo_color.a<1: mat.transparency=BaseMaterial3D.TRANSPARENCY_ALPHA
+    if mat.albedo_color.a<1 or mat.refraction_enabled:
+        mat.transparency=BaseMaterial3D.TRANSPARENCY_ALPHA
     return mat
 
 # Match the displaced water surface at the vessel's bow, stern and beam.

@@ -45,6 +45,7 @@ are positive unless a pole or zero bevel is explicitly allowed. Segment counts a
 | `cylinder` | Bottom `radius`, centered `height` along Y and optional `topRadius`. A zero top makes a cone.                                                                                                                                    |
 | `torus`    | Major `radius` around Y, smaller `tube` radius and `rings` around the tube, default 12.                                                                                                                                          |
 | `lathe`    | Rotate `profile` pairs [radius, y] about Y in strictly rising order. End radii may be zero.                                                                                                                                      |
+| `revolve`  | Sweep one closed `profile` of [radius, axial position] pairs around X, Y or Z. See [turned solids](#turned-solids).                                                                                                              |
 | `loft`     | Interpolate `sections` [z, radiusX, radiusY, offsetX?, offsetY?] in strictly rising Z. Offsets default to zero. Both radii can be zero at either end. Cubic interpolation preserves extrema and the specified cross sections.    |
 | `tube`     | Sweep a circle along XYZ `path` points. Supply one `radius` or one per point. Smooth bends use parallel transport. Use `closed: true` to join the ends without duplicating the first point. Do not reverse direction at a point. |
 | `extrude`  | A simple XY `polygon` in either winding and full `depth` centered on Z. Concavities are allowed. Omit repeated, collinear and closing corners. Holes can be cut later with a solid subtraction.                                  |
@@ -56,6 +57,55 @@ are positive unless a pole or zero bevel is explicitly allowed. Segment counts a
 Circular shapes default to 32 segments. Open tubes, lofts and lathes have flat end caps
 unless `capped` is false. Use `steps` to interpolate more rows per control interval on a loft
 or tube. Its default of one connects the indicated rows directly. Closed tubes have no caps.
+
+## Turned solids
+
+Draw the cross-section of the material, including the return along the
+inside wall. This optical housing has a narrow bore, a raised outside
+lip and a smaller opening at the front. Both meshes use the same section.
+
+```ts
+const housing: Geometry = {
+    kind: 'revolve',
+    axis: 'z',
+    profile: [
+        [0.7, -1],
+        [1, -1],
+        [1, 0.65],
+        [1.16, 0.65],
+        [1.16, 1],
+        [0.63, 1],
+        [0.63, 0.8],
+        [0.7, 0.8],
+    ],
+};
+const full = buildMesh(housing);
+const cutaway = buildMesh({ ...housing, angle: 1.5 * Math.PI });
+```
+
+Provide 3 to 256 points in either winding. The last point joins the first
+automatically. Use one simple polygon without repeated or collinear
+corners. Positive radii leave the center open. To reach the axis, place
+exactly two consecutive points at radius zero, for example
+`[[0,-1],[1,-1],[0,1]]` for a cone. The first and last points are adjacent.
+A lone zero would pinch the surface into a non-manifold point.
+
+The second coordinate follows `axis`, default Y. The right-handed sweep
+starts at +X and turns toward −Z about Y, at +X toward +Y about Z, or
+at +Y toward +Z about X. Set `start` in radians within ±16π and `angle`
+from 0.00001 to 2π. Both exposed cross-sections of a partial sweep close
+with flat faces. The default is a full turn starting at zero. Use 3 to
+256 `segments` across the requested angle, default 32. Each angular step
+and any remaining gap must measure at least 0.000002 radians.
+
+Shading is smooth around the axis and sharp at profile corners by default.
+Set `creases: []` for a smooth profile, or list the zero-based indices of
+the corners to keep sharp. These indices always refer to the supplied
+order. Creases affect shading only. Add a `bevel` modifier for actual
+rounded edges. A full hollow turn wraps UVs once around the axis and
+once along the section perimeter. The two cuts of a partial turn have
+their own UVs below the side strip. Increase wall thickness or simplify
+the profile if features would merge at render precision.
 
 ## Implicit volumes
 

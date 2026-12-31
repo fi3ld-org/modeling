@@ -3,11 +3,14 @@ import { normalFromHeight } from '../index.ts';
 import { rasterCredit, type RasterMaps } from '../raster/index.ts';
 import { removeLighting } from './delight.ts';
 import { estimateHeight, grainRoughness, lightness, visibility } from './estimate.ts';
+import { periodicTile } from './periodic.ts';
 import { balance } from './seams.ts';
 
 export type PhotoOptions = {
     /** Border fraction per side (minimum two texels when active). Zero disables edge correction. */
     seam?: number;
+    /** Match a repeat by overlapping up to 25% per axis. Replaces seam correction. */
+    periodic?: boolean;
     /** Fraction of estimated broad shading removed from base color only. Defaults to zero. */
     delight?: number;
     /** Which tones to raise. */
@@ -28,13 +31,14 @@ export type PhotoOptions = {
 export function validatePhotoOptions(value: unknown): asserts value is PhotoOptions {
     only(
         value,
-        'seam delight direction contrast relief detail occlusion roughness metallic',
+        'seam periodic delight direction contrast relief detail occlusion roughness metallic',
         'photo options'
     );
     const options = value as PhotoOptions;
     if ('direction' in options)
         check(options.direction === 'light' || options.direction === 'dark', 'photo direction');
     if ('seam' in options) numbers(options.seam, 0, 0.25, 'photo seam');
+    if ('periodic' in options) check(typeof options.periodic === 'boolean', 'photo periodic');
     for (const key of [
         'delight',
         'contrast',
@@ -74,6 +78,7 @@ export function photoMaps(
     const credit = rasterCredit(source.credit);
     const {
         seam = 0.125,
+        periodic = false,
         delight = 0,
         direction = 'light',
         contrast = 1,
@@ -84,11 +89,13 @@ export function photoMaps(
         metallic = 0,
     } = options;
     // Keep relief and roughness estimates independent of color correction.
-    const tile = balance(source.base, size, seam);
+    const tile = periodic ? periodicTile(source.base, size) : balance(source.base, size, seam);
     const light = lightness(tile);
-    const base = delight
-        ? balance(removeLighting(source.base, size, delight, !!seam), size, seam)
-        : tile;
+    let base = tile;
+    if (delight)
+        base = periodic
+            ? removeLighting(tile, size, delight, false)
+            : balance(removeLighting(source.base, size, delight, !!seam), size, seam);
     const height = estimateHeight(
         light,
         size,

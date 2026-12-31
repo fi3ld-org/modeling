@@ -33,6 +33,10 @@ export type Material = {
     emission?: string;
     energy?: number;
     opacity?: number;
+    /** Fraction of incident light transmitted by the dielectric part. Separate from coverage. */
+    transmission?: number;
+    /** Index of refraction for a transmitting material. Air is 1. */
+    ior?: number;
     unlit?: boolean;
     doubleSided?: boolean;
     texture?: string;

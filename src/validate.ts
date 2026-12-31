@@ -54,7 +54,7 @@ function options(
 function material(m: Material, p: Project) {
     only(
         m,
-        'color metallic roughness emission energy opacity unlit doubleSided texture uvScale water normalScale heightScale coat coatRoughness',
+        'color metallic roughness emission energy opacity transmission ior unlit doubleSided texture uvScale water normalScale heightScale coat coatRoughness',
         'material'
     );
     color(m.color);
@@ -64,6 +64,8 @@ function material(m: Material, p: Project) {
         emission: 'color',
         energy: [0, 16],
         opacity: [0, 1],
+        transmission: [0, 1],
+        ior: [1, 3],
         unlit: 'boolean',
         doubleSided: 'boolean',
         uvScale: [0.001, 1000],
@@ -83,7 +85,8 @@ function material(m: Material, p: Project) {
     if (m.heightScale !== undefined && donor?.kind === 'raster')
         check(donor.height, 'missing raster height');
     if (m.coatRoughness !== undefined) check(m.coat !== undefined, 'coat roughness needs a coat');
-    if (m.coat !== undefined || physical)
+    if (m.ior !== undefined) check(m.transmission !== undefined, 'ior needs transmission');
+    if (m.transmission !== undefined || m.coat !== undefined || physical)
         check(!m.unlit && !m.water, 'physical materials require a lit solid surface');
     if (m.water !== undefined) {
         const w = m.water;

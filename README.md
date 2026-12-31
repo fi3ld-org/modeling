@@ -280,6 +280,38 @@ subsequent brush strokes survive every adjustment. Use `delight` from 0
 corrections to two stops in either direction and can also remove intended
 color gradients. `detail` controls broad shading in the height estimate
 independently. `seam` blends opposing borders for a repeating tile.
+For grain or fabric with a visible stripe at each repeat, try
+`periodic: true` instead. It takes precedence over `seam` and can overlap
+up to a quarter of each axis to match the pattern and its slope. Check
+the framing afterwards. Leave it off for unique motifs or precise scales.
+
+### Model a lens
+
+A revolved contour can carry both polished faces and a hard rim. The
+[radius, axial position] pairs trace the cross section once. The closing
+edge is implicit. Use two adjacent zero radii for a solid reaching the
+axis, or positive radii throughout for a hollow barrel. A partial turn
+gets two flat end caps. See the [geometry guide](src/geometry/README.md)
+for winding, normals, axis choices and profile limits.
+
+```ts
+const lens = {
+    kind: 'revolve', axis: 'z', segments: 96, creases: [3, 4],
+    profile: [[0,-0.23],[0.4,-0.20],[0.8,-0.12],[1,-0.05],
+              [1,0.05],[0.8,0.12],[0.4,0.20],[0,0.23]]
+}
+const glass = { color: '#fcffff', metallic: 0, roughness: 0.035,
+    transmission: 1, ior: 1.52 }
+```
+
+On a lit solid, `transmission` (0 to 1, default 0) lets light through
+the dielectric portion. Keep `opacity` at 1 for full coverage. Set
+`ior` (1 to 3, default 1.5) together with transmission. Use a closed mesh,
+outward normals and distinct interfaces for the ray-traced still. The
+player approximates bending with [screen-space refraction](https://docs.godotengine.org/en/stable/tutorials/3d/standard_material_3d.html#refraction).
+Only opaque detail already on screen can be refracted there. Inspect
+framing in the player and judge the actual magnification with a still.
+The [GLB](src/gltf/README.md) carries surface parameters without a volume.
 
 ### Follow the surface across UV cuts
 
@@ -728,7 +760,10 @@ draws, including shadow draws, when evaluating a scene.
 
 These optional local commands accept the same saved document. Set `GODOT` to
 a local Godot 4 executable. The movie exporter needs a graphics context. It
-runs a separate viewport and may briefly open a small window. An installed
+runs a separate viewport and may briefly open a small window. Each output
+sample requests a [synchronous draw](https://docs.godotengine.org/en/stable/classes/class_renderingserver.html#class-renderingserver-method-force-draw)
+so a covered window cannot skip frames. Set `GODOT_MOVIE=1` with `GODOT`
+to include the graphical replay and trim test. An installed
 [standalone Cycles](https://www.cycles-renderer.org/) executable in `CYCLES`
 enables a path-traced still. Neither command needs a running editor.
 

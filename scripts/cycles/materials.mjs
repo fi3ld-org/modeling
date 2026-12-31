@@ -89,6 +89,12 @@ export function surface(id, material, texture, asset) {
                 connect('fade closure', 'output surface');
         } else links += connect('s emission', 'output surface');
     } else {
+        // Transmission bends rays at a dielectric interface. Alpha still controls
+        // coverage independently, including on coated and textured surfaces.
+        const optics =
+            m.transmission === undefined
+                ? ''
+                : ` transmission_weight="${scalar(m.transmission)}" ior="${scalar(m.ior ?? 1.5)}"`;
         shader +=
             '<principled_bsdf name="s" base_color="' +
             color +
@@ -100,7 +106,9 @@ export function surface(id, material, texture, asset) {
             scalar(m.coat ?? 0) +
             '" coat_roughness="' +
             scalar(m.coatRoughness ?? 0.16) +
-            '" alpha="' +
+            '"' +
+            optics +
+            ' alpha="' +
             scalar(m.opacity ?? 1) +
             '" emission_color="' +
             lightColor(m.emission ?? '#000000') +

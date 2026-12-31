@@ -3,6 +3,7 @@ import test from 'node:test';
 import { crc32, inflateSync } from 'node:zlib';
 import { compileProject } from '../src/compile.ts';
 import { emptyProject } from '../src/project.ts';
+import { packProject } from '../src/pack.ts';
 import { exportGlb } from '../src/gltf.ts';
 
 function decode(data) {
@@ -49,6 +50,62 @@ function decode(data) {
     }
     return { doc, payload, values };
 }
+
+test('physical transmission carries coverage and the interface index independently through the player and GLB', async () => {
+    const p = emptyProject();
+    p.meshes.lens = {
+        kind: 'revolve',
+        axis: 'z',
+        profile: [
+            [0, -0.2],
+            [1, 0],
+            [0.91, 0.1],
+            [0, 0.25],
+        ],
+    };
+    const surface = { color: '#eeeedd', roughness: 0.08 };
+    p.materials = {
+        clear: { ...surface, transmission: 1, ior: 1.55 },
+        attenuated: { ...surface, transmission: 0.36, opacity: 0.68 },
+        opaque: surface,
+    };
+    p.scenes.main.nodes = Object.fromEntries(
+        Object.keys(p.materials).map((material, i) => [
+            material,
+            { mesh: 'lens', material, position: [i * 2, 0, 0] },
+        ])
+    );
+    const compiled = await compileProject(p);
+    assert.deepEqual(packProject(compiled).materials, p.materials);
+    const { doc } = decode(exportGlb(compiled));
+    const [clear, attenuated, opaque] = doc.materials;
+    assert.ok(doc.extensionsUsed.includes('KHR_materials_transmission'));
+    assert.ok(doc.extensionsUsed.includes('KHR_materials_ior'));
+    assert.deepEqual(clear.extensions, {
+        KHR_materials_transmission: { transmissionFactor: 1 },
+        KHR_materials_ior: { ior: 1.55 },
+    });
+    assert.equal(clear.alphaMode, undefined);
+    assert.equal(clear.pbrMetallicRoughness.baseColorFactor[3], 1);
+    assert.equal(attenuated.alphaMode, 'BLEND');
+    assert.equal(attenuated.pbrMetallicRoughness.baseColorFactor[3], 0.68);
+    assert.deepEqual(attenuated.extensions, {
+        KHR_materials_transmission: { transmissionFactor: 0.36 },
+    });
+    assert.equal(opaque.extensions, undefined);
+    for (const invalid of [
+        { ior: 1.4 },
+        { transmission: -0.01 },
+        { transmission: 1.01 },
+        { transmission: 1, ior: 0.99 },
+        { transmission: 0.4, ior: 3.01 },
+        { transmission: 1, unlit: true },
+        { transmission: 1, water: {} },
+    ]) {
+        p.materials.clear = { ...surface, ...invalid };
+        await assert.rejects(compileProject(p), /ior|transmission|lit solid/);
+    }
+});
 
 function near(a, b) {
     assert.ok(Math.abs(a - b) < 1e-6, a + ' differs from ' + b);
