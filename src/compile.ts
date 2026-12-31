@@ -1,4 +1,5 @@
 import { check } from './checks.ts';
+import { readProject } from './project.ts';
 import { buildMesh, type Mesh } from './geometry/index.ts';
 import { booleanMesh, type SolidEngine } from './solid.ts';
 import { randomSource, texturePixels } from './texture.ts';
@@ -113,10 +114,12 @@ type Resource<T> = { key: string; value: T };
 export class ProjectCompiler {
     private meshes = new Map<string, Resource<Mesh>>();
     private textures = new Map<string, Resource<ReturnType<typeof texturePixels>>>();
-    async compile(input: Project, options: CompileOptions = {}): Promise<CompiledProject> {
+    async compile(input: Project | string, options: CompileOptions = {}): Promise<CompiledProject> {
         options.signal?.throwIfAborted();
-        validateProject(input);
-        const p = structuredClone(input);
+        // Parsed file data already belongs to this job. Live objects need a
+        // private snapshot before the first async geometry operation.
+        if (typeof input !== 'string') validateProject(input);
+        const p = typeof input === 'string' ? readProject(input) : structuredClone(input);
         const meshes: CompiledProject['meshes'] = {},
             textures: CompiledProject['textures'] = {},
             scenes: CompiledProject['scenes'] = {};

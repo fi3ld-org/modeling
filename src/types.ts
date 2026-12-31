@@ -120,6 +120,7 @@ export type Game = {
     jump?: number;
     bounds?: [number, number, number, number];
     floor?: number;
+    ceiling?: number;
     respawn?: number;
     cameraRelative?: boolean;
     water?: string;
@@ -142,8 +143,18 @@ export type Project = {
     scenes: Record<string, Scene>;
 };
 export type Collection = Exclude<keyof Project, 'format' | 'version' | 'entry'>;
+type SceneSettings = Omit<Scene, 'nodes'>;
 export type Edit =
     | { op: 'put' | 'remove'; collection: Collection; id: string; value?: unknown }
+    | {
+          op: 'scene';
+          id: string;
+          value?: Partial<SceneSettings>;
+          remove?: Exclude<keyof SceneSettings, 'camera'>[];
+      }
+    | { op: 'model'; id: string; value?: Pick<Model, 'clips'>; remove?: 'clips'[] }
+    | { op: 'cue'; scene: string; id: string; value: Cue }
+    | { op: 'removeCue'; scene: string; id: string }
     | { op: 'node' | 'removeNode'; scene?: string; model?: string; id: string; value?: Part }
     | { op: 'transform'; scene?: string; model?: string; id: string; value: Transform }
     | { op: 'modifier'; id: string; index?: number; value: Modifier }

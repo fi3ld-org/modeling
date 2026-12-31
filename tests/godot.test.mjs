@@ -53,6 +53,11 @@ test(
             cues: { goal: { near: 'target', radius: 0.2, finish: true } },
         };
         p.scenes.intro = { camera, nodes: {}, cues: { next: { at: 0.2, next: 'test' } } };
+        p.scenes.flight = {
+            camera,
+            nodes: { glider: { mesh: 'ring' } },
+            game: { player: 'glider', mode: 'fly', speed: 6, floor: 0, ceiling: 2 },
+        };
         p.meshes.ocean = { kind: 'plane', size: [45, 45], segments: 72, rings: 72 };
         p.materials.water = {
             color: '#18aaaf',

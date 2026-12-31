@@ -10,6 +10,71 @@ import {
     inspectMesh,
     packProject,
 } from '../src/index.ts';
+
+test('scene and model settings, individual cues and removals are scoped and atomic', async () => {
+    const p = assembly();
+    const cam = { position: [1, 2, 3], target: [0, 0, 0] };
+    const changed = editProject(p, [
+        { op: 'scene', id: 'main', value: { camera: cam, environment: { fog: 0.025 } } },
+        { op: 'model', id: 'clutch', remove: ['clips'] },
+        { op: 'cue', scene: 'main', id: 'finish', value: { after: ['go'], finish: true } },
+        { op: 'cue', scene: 'main', id: 'go', value: { key: 'action' } },
+    ]);
+    assert.deepEqual(changed.scenes.main.nodes, p.scenes.main.nodes);
+    assert.deepEqual(changed.models.clutch.nodes, p.models.clutch.nodes);
+    assert.equal(changed.models.clutch.clips, undefined);
+    assert.deepEqual(changed.scenes.main.camera, cam);
+    assert.notDeepEqual(p.scenes.main.camera, cam);
+    const restored = editProject(changed, [
+        { op: 'removeCue', scene: 'main', id: 'go' },
+        { op: 'removeCue', scene: 'main', id: 'finish' },
+        {
+            op: 'scene',
+            id: 'main',
+            value: { camera: p.scenes.main.camera },
+            remove: ['environment'],
+        },
+        { op: 'model', id: 'clutch', value: { clips: ['turn'] } },
+    ]);
+    assert.deepEqual(restored, p);
+    const source = JSON.stringify(changed);
+    for (const edit of [
+        { op: 'scene', id: 'main', value: { nodes: {} } },
+        { op: 'scene', id: 'main', remove: ['camera'] },
+        { op: 'scene', id: 'main', value: { clips: [] }, remove: ['clips'] },
+        { op: 'scene', id: 'main', remove: ['game', 'game'] },
+        { op: 'scene', id: 'main', value: {} },
+        { op: 'model', id: 'clutch', value: { game: {} } },
+        { op: 'model', id: 'clutch', remove: ['nodes'] },
+        { op: 'removeCue', scene: 'main', id: 'go' },
+        { op: 'removeCue', scene: 'main', id: 'none' },
+        { op: 'cue', scene: 'main', id: 'go', value: { after: ['finish'] } },
+        { op: 'cue', scene: 'main', id: 'go', value: {}, model: 'clutch' },
+    ])
+        assert.throws(() => editProject(changed, [edit]));
+    assert.equal(JSON.stringify(changed), source);
+    const compiler = new ProjectCompiler();
+    assert.deepEqual(await compiler.compile(source), await compiler.compile(changed));
+    await assert.rejects(compiler.compile('{}'));
+});
+
+test('flight range requires a valid initial altitude and room to move', () => {
+    const p = emptyProject();
+    p.scenes.main.nodes.glider = { position: [0, 4, 0] };
+    p.scenes.main.game = { mode: 'fly', speed: 7, player: 'glider', ceiling: 5, floor: 2 };
+    validateProject(p);
+    for (const bad of [
+        { ceiling: 3 },
+        { floor: 4.5 },
+        { floor: 5 },
+        { mode: 'walk' },
+        { ceiling: 12345 },
+    ]) {
+        const q = structuredClone(p);
+        Object.assign(q.scenes.main.game, bad);
+        assert.throws(() => validateProject(q));
+    }
+});
 function assembly() {
     const p = emptyProject();
     p.meshes.panel = { kind: 'box', size: [2, 2, 2] };

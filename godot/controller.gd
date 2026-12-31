@@ -78,7 +78,11 @@ func move(dt:float,axis:Vector2,lift:float,jump:bool,camera:Camera3D,time:float)
     if config.mode=="walk":
         velocity.y=vertical-gravity*dt
         if grounded and jump:velocity.y=config.get("jump",5.5)
-    elif config.mode=="fly":velocity.y=move_toward(vertical,lift*speed,accel*dt)
+    elif config.mode=="fly":
+        velocity.y=move_toward(vertical,lift*speed,accel*dt)
+        var blend:=1.0-exp(-dt*5.0)
+        subject.rotation.z=lerpf(subject.rotation.z,-axis.x*0.52,blend)
+        subject.rotation.x=lerpf(subject.rotation.x,0.36*velocity.y/speed,blend)
     actor.velocity=velocity
     actor.move_and_slide()
     velocity=actor.velocity
@@ -94,6 +98,9 @@ func move(dt:float,axis:Vector2,lift:float,jump:bool,camera:Camera3D,time:float)
         actor.position.y=config.floor
         velocity.y=maxf(velocity.y,0.0)
         grounded=true
+    if config.has("ceiling") and actor.position.y>config.ceiling:
+        actor.position.y=config.ceiling
+        velocity.y=minf(velocity.y,0.0)
     if config.has("bounds"):
         var b:Array=config.bounds
         actor.position.x=clampf(actor.position.x,b[0],b[2])

@@ -73,6 +73,14 @@ default forward direction is negative Z. Instances and clip targets use stable
 names. Repeated parts use zero-based suffixes such as `petal@3`. Slashes separate
 instances from their children in the compiled scene.
 
+Change settings without copying the scene's nodes. For example,
+`{op: "scene", id: "main", value: {environment: {shadows: true}}}` replaces the
+environment. Omitted settings are preserved. Supply `remove: ["environment"]`
+to return to the default. A `model` edit can change the list of clips. Use
+`{op: "cue", scene: "main", id: "done", value: {at: 4, finish: true}}` to
+replace a single cue. Use `removeCue` with the same IDs to delete it.
+All edits in a batch share one validation boundary for the resulting document.
+
 Inspect the [modeling recipes and modifiers](src/geometry/README.md) to choose
 a tool. `pickMesh(mesh, origin, direction)` returns a local hit or null. Use
 `{op: "modifier", id: "hull", value: {kind: "loop", levels: 1}}` in an edit batch
@@ -86,6 +94,11 @@ a motion, mark the scene complete or change scenes. Use `after` with `delay` for
 `activate` list holds named tracks at their first pose until the cue fires.
 For a boat, give `game.water` the ID of an unrotated water plane. Start the
 boat at its waterline. The controller samples the displaced waves at four points.
+Flight supports a lower `floor` and upper `ceiling`. Both steering and
+throttle have their full range at the same time. Walk speed remains constant
+along diagonals. In games, drag to move and tap to jump or interact. Drag on the
+right to change altitude in flight. Keyboard controls use WASD, Space for jump
+or ascent, Shift for descent, E for interaction and R to restart from the entry.
 Every reference stays in the document. Rigid bodies, procedural effects, controller state and transitions
 are evaluated in Godot. A GLB preserves the supported scene and keyed animation
 subset. Use the player to check actual collisions, timing and gameplay.
@@ -98,6 +111,14 @@ project, unchanged meshes, textures, expanded node lists and animation tracks ca
 null to reuse the player's resources. A dropped key deletes a resource. Use complete buffers after any
 unconfirmed delivery or player restart. Feed it compiled data from a validated project. Never treat arbitrary
 archives, Godot scripts or packed renderer data as editable documents.
+
+The Godot player batches nearby opaque parts with the same mesh, style and
+moving ancestor. It preserves their IDs for selection and masks. Non-uniform
+scales remain on the draw node or in a shared, stretched copy of the mesh
+for rotated arrays. The original mesh remains available for precise picks.
+Scenes exceeding the renderer's per-object light limit keep independently
+lit objects separate. Compare the actual frame and the reported viewport
+draws, including shadow draws, when evaluating a scene.
 
 ## License and dependencies
 

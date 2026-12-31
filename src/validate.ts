@@ -172,7 +172,7 @@ function part(n: Part, p: Project) {
 function game(g: Game, scene: Scene, project: Project) {
     only(
         g,
-        'player mode speed turn acceleration jump bounds floor respawn cameraRelative water',
+        'player mode speed turn acceleration jump bounds floor ceiling respawn cameraRelative water',
         'controller'
     );
     check(['walk', 'sail', 'fly'].includes(g.mode), 'controller mode');
@@ -208,9 +208,15 @@ function game(g: Game, scene: Scene, project: Project) {
         acceleration: [0.01, 1000],
         jump: [0, 200],
         floor: [-10000, 10000],
+        ceiling: [-10000, 10000],
         respawn: [-10000, 10000],
         cameraRelative: 'boolean',
     });
+    if (g.ceiling !== undefined) {
+        check(g.mode === 'fly' && (g.floor === undefined || g.floor < g.ceiling), 'flight range');
+        const start = player.position?.[1] ?? 0;
+        check(start <= g.ceiling && (g.floor === undefined || start >= g.floor), 'flight origin');
+    }
     if (g.bounds !== undefined) {
         vector(g.bounds, 4);
         const [x, z, X, Z] = g.bounds;

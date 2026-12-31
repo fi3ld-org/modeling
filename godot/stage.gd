@@ -26,6 +26,7 @@ var pivot:=Vector3.ZERO
 var clips:=[]
 var spec:={}
 var batches:=0
+var batched_parts:=0
 var contact_log:=[]
 var body_list:=[]
 var draw_start:=0
@@ -78,19 +79,20 @@ func load_data(data:Dictionary)->bool:
     last_scenes.clear()
     return true
 
-func draw_batch(parent:Node3D,group:Array)->void:
-    var representative:Dictionary=group[0]
+func draw_batch(group:Geometry.Batch)->void:
     var instances:=MultiMesh.new()
     instances.transform_format=MultiMesh.TRANSFORM_3D
-    instances.mesh=meshes[representative.mesh]
-    instances.instance_count=group.size()
-    for j in group.size():
-        instances.set_instance_transform(j,Geometry.transform_of(group[j]))
+    instances.mesh=group.prototype if group.prototype!=null else meshes[group.mesh]
+    instances.instance_count=group.ids.size()
+    for j in group.ids.size():
+        instances.set_instance_transform(j,group.transforms[j])
     var batch:=MultiMeshInstance3D.new()
+    batch.transform=group.frame
     batch.multimesh=instances
-    batch.set_meta("part",representative.id.rsplit("@",true,1)[0])
-    batch.material_override=styles.get(representative.get("material",""))
-    parent.add_child(batch)
+    if group.repeat_id.is_empty():batch.set_meta("batch_ids",group.ids)
+    else:batch.set_meta("part",group.repeat_id)
+    batch.material_override=styles.get(group.material)
+    parts.get(group.parent,container).add_child(batch)
     batches+=1
 
 func enter(key:String,animate:bool)->void:
@@ -121,8 +123,6 @@ func enter(key:String,animate:bool)->void:
     var env:Dictionary=stage.get("environment",{})
     var gravity:float=env.get("gravity",9.8)
     Materials.light_scene(container,env,water)
-    var batches_by_parent:={}
-    var parents:={}
     var animated:={}
     for cue in stage.get("cues",{}).values():
         for id in cue.get("activate",[]):
@@ -130,18 +130,16 @@ func enter(key:String,animate:bool)->void:
     for channel in stage.channels:
         if not animated.has(channel.node):animated[channel.node]={}
         animated[channel.node][channel.property]=true
+    var groups:=Geometry.plan_batches(stage,animated,styles,meshes)
+    var instanced:={}
+    for group in groups:
+        for id in group.ids:instanced[id]=true
+    batched_parts=instanced.size()
     for n in stage.nodes:
-        if n.has("parent"): parents[n.parent]=true
-    for n in stage.nodes:
-        var parent:Node3D=parts.get(n.get("parent",""),container)
+        # Preserve the original hierarchy for inspection, local picking and bounds.
         spec[n.id]=n
-        # Identical repeated static leaves use a single draw. Keep each transform
-        # addressable by the observation channel even with GPU instancing.
-        if n.id.get_file().contains("@") and n.has("mesh") and not parents.has(n.id) and not n.has("motion") and not n.has("body") and not n.has("light") and not n.get("hidden",false):
-            var group:String=n.id.rsplit("@",true,1)[0]
-            if not batches_by_parent.has(group): batches_by_parent[group]=[]
-            batches_by_parent[group].append(n)
-            continue
+        if instanced.has(n.id):continue
+        var parent:Node3D=parts.get(n.get("parent",""),container)
         var item:=Geometry.create(n,meshes.get(n.get("mesh","")),styles.get(n.get("material","")),gravity)
         parent.add_child(item)
         parts[n.id]=item
@@ -152,8 +150,7 @@ func enter(key:String,animate:bool)->void:
             var track:={"object":item,"spec":n,"animated":animated.get(n.id,{})}
             for m in n.motion:track[m.property]=item.get(m.property)
             motion.append(track)
-    for group in batches_by_parent.values():
-        draw_batch(parts.get(group[0].get("parent",""),container),group)
+    for group in groups:draw_batch(group)
     if stage.has("game"):
         game=Controller.new()
         game.bind(container,stage.game,parts[stage.game.player],gravity)

@@ -55,6 +55,173 @@ static func transform_of(n:Dictionary) -> Transform3D:
     if n.has("position"): t.origin=vec(n.position)
     return t
 
+# Mixed batches use two 16-bit words to select parts in diagnostic renders.
+# Nearby instances share a culling decision, even in a widely scattered model.
+const CELL_SIZE := 16.0
+const BATCH_LIMIT := 32
+
+class Batch:
+    var parent:String
+    var mesh:String
+    var material:String
+    var repeat_id:String
+    var frame:=Transform3D.IDENTITY
+    var prototype:Mesh
+    var ids := PackedStringArray()
+    var transforms:Array[Transform3D] = []
+
+    func _init(root:String,n:Dictionary,source:String)->void:
+        parent = root
+        mesh = n.mesh
+        material = n.get("material","")
+        repeat_id = source
+
+    # Godot decides how to transform normals on the draw node. A stretch
+    # present only in an instance can therefore light a curved surface as if
+    # the instance were uniformly scaled. Keep the common stretch on the node.
+    func prepare_frame()->bool:
+        if transforms[0].basis.is_conformal():return true
+        var first:=transforms[0]
+        var length:=maxf(first.basis.x.length(),maxf(first.basis.y.length(),first.basis.z.length()))
+        if length<=0.0:return false
+        var basis:=first.basis.scaled(Vector3.ONE/length)
+        if not basis.is_finite() or basis.determinant()<1.0e-6:return false
+        var stretch:=Transform3D(basis,first.origin)
+        var inverse:=stretch.affine_inverse()
+        var local:Array[Transform3D]=[]
+        for i in transforms.size():
+            var relative:=inverse*transforms[i]
+            if not relative.is_finite() or not relative.basis.is_conformal():return false
+            local.append(relative)
+        frame=stretch
+        transforms=local
+        return true
+
+    # A rotating array can have the same object-space stretch in different
+    # orientations. Bake it once into the draw mesh. The source mesh, object
+    # transforms and triangle order stay intact for editing and picking.
+    func prepare_repeat(source:ArrayMesh,cache:Dictionary)->bool:
+        if repeat_id.is_empty() or transforms.size()<2:return false
+        var scale:=transforms[0].basis.get_scale()
+        var largest:=maxf(scale.x,maxf(scale.y,scale.z))
+        if largest<=0:return false
+        var size:=scale/largest
+        if not size.is_finite() or size.x<=0 or size.y<=0 or size.z<=0:return false
+        var inverse:=Basis.from_scale(Vector3.ONE/size)
+        var key:=[mesh,size]
+        for i in transforms.size():
+            var relative:=transforms[i].basis*inverse
+            if not relative.is_finite() or not relative.is_conformal():return false
+            transforms[i].basis=relative
+        if not cache.shapes.has(key):
+            var count:=source.surface_get_array_len(0)
+            if count<=0 or cache.vertices+count>350000 or cache.shapes.size()>=256:return false
+            var arrays:=source.surface_get_arrays(0)
+            var positions:PackedVector3Array=arrays[Mesh.ARRAY_VERTEX]
+            var normals:PackedVector3Array=arrays[Mesh.ARRAY_NORMAL]
+            for i in count:
+                positions[i]*=size
+                normals[i]=(normals[i]/size).normalized()
+            arrays[Mesh.ARRAY_VERTEX]=positions
+            arrays[Mesh.ARRAY_NORMAL]=normals
+            var shape:=ArrayMesh.new()
+            shape.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arrays)
+            cache.shapes[key]=shape
+            cache.vertices+=count
+        prototype=cache.shapes[key]
+        return true
+
+# Equal B * transpose(B) up to a scalar means the two bases only differ
+# by rotation and uniform scale in this frame. Quantization is just a lookup
+# aid. Recheck each relative transform before accepting the batch.
+static func stretch_key(basis:Basis)->Array:
+    if basis.is_conformal():return []
+    var metric:=basis*basis.transposed()
+    var diagonal:=Vector3(metric.x.x,metric.y.y,metric.z.z)
+    var shear:=Vector3(metric.x.y,metric.y.z,metric.z.x)
+    var largest:=maxf(diagonal.x,maxf(diagonal.y,diagonal.z))
+    if not is_finite(largest) or largest<=0:return [null]
+    return [Vector3i((diagonal/ largest * 10000.0).round()),Vector3i((shear/ largest * 10000.0).round())]
+
+static func retained_nodes(stage:Dictionary,animated:Dictionary)->Dictionary:
+    # These are retained in the scene tree even when they are leaves. Other
+    # static descendants can still be instanced relative to them.
+    var keep := {}
+    for key in animated: keep[key] = true
+    if stage.camera.has("follow"): keep[stage.camera.follow] = true
+    if stage.has("game"):
+        keep[stage.game.player] = true
+        if stage.game.has("water"): keep[stage.game.water] = true
+    for cue in stage.get("cues",{}).values():
+        if cue.has("near"): keep[cue.near] = true
+        for field in ["show","hide","activate"]:
+            for key in cue.get(field,[]): keep[key] = true
+    return keep
+
+# Compiled parents precede their children. Accumulate static transforms only
+# up to the nearest independently moving or visibility-controlled ancestor.
+static func plan_batches(
+    stage:Dictionary, animated:Dictionary, styles:Dictionary, meshes:Dictionary
+) -> Array[Batch]:
+    var keep := retained_nodes(stage,animated)
+    var parents := {}
+    var lights:=0
+    for n in stage.nodes:
+        if n.has("parent"): parents[n.parent] = true
+        if n.has("light"):lights+=1
+    # Compatibility picks local lights per draw. Combining distant surfaces
+    # can displace a nearby lamp when the renderer runs out of slots. Count
+    # hidden lights too because gameplay may turn them on without rebuilding.
+    var limited:=lights>int(ProjectSettings.get_setting("rendering/limits/opengl/max_lights_per_object",8))
+    var anchors := {"":""}
+    var offsets := {"":Transform3D.IDENTITY}
+    var active := {}
+    var groups:Array[Batch] = []
+    for n in stage.nodes:
+        var id:String = n.id
+        var parent:String = n.get("parent","")
+        var pinned:bool = (
+            keep.has(id) or n.has("body") or n.has("motion") or n.has("light") or n.get("hidden",false)
+        )
+        if parents.has(id):
+            anchors[id] = id if pinned else anchors[parent]
+            offsets[id] = Transform3D.IDENTITY if pinned else offsets[parent] * transform_of(n)
+            continue
+        if pinned or not n.has("mesh"): continue
+        # Preserve per-object transparency sorting and shader-specific culling and shadows.
+        var style:String = n.get("material","")
+        var mat:Material = styles.get(style)
+        if mat is ShaderMaterial: continue
+        if mat is BaseMaterial3D and mat.transparency != BaseMaterial3D.TRANSPARENCY_DISABLED: continue
+        var local := transform_of(n)
+        var batch:Batch
+        if id.get_file().contains("@"):
+            # Preserve the direct repeat index and parent for existing authored arrays.
+            var source:String = id.rsplit("@",true,1)[0]
+            if not active.has(source):
+                active[source] = Batch.new(parent,n,source)
+                groups.append(active[source])
+            batch = active[source]
+        else:
+            if limited and not (mat is BaseMaterial3D and mat.shading_mode==BaseMaterial3D.SHADING_MODE_UNSHADED):continue
+            var anchor:String = anchors[parent]
+            local = offsets[parent] * local
+            var center:Vector3 = local * meshes[n.mesh].get_aabb().get_center()
+            var cell:Vector3 = (center / CELL_SIZE + Vector3.ONE * 0.5).floor()
+            var key := [anchor,n.mesh,style,cell,stretch_key(local.basis)]
+            if not active.has(key) or active[key].ids.size() == BATCH_LIMIT:
+                active[key] = Batch.new(anchor,n,"")
+                groups.append(active[key])
+            batch = active[key]
+        batch.ids.append(id)
+        batch.transforms.append(local)
+    var result:Array[Batch] = []
+    var cache:={"shapes":{},"vertices":0}
+    for batch in groups:
+        if batch.ids.size()<2 and batch.repeat_id.is_empty():continue
+        if batch.prepare_frame() or batch.prepare_repeat(meshes[batch.mesh],cache):result.append(batch)
+    return result
+
 static func create(n:Dictionary,mesh:Mesh,mat:Material,gravity:float) -> Node3D:
     var target: Node3D
     if n.has("body"):

@@ -8,9 +8,17 @@ uniform int mode;
 uniform float span;
 uniform float selected;
 uniform int index;
+uniform ivec2 selected_bits;
 varying float tint;
 void vertex(){
-    tint=index<0?selected:(INSTANCE_ID==index?1.:0.);
+    if(index>=0){
+        tint=INSTANCE_ID==index?1.:0.;
+    }else if(selected_bits.x!=0 || selected_bits.y!=0){
+        int bits=INSTANCE_ID<16?selected_bits.x:selected_bits.y;
+        tint=float((bits>>(INSTANCE_ID%16))&1);
+    }else{
+        tint=selected;
+    }
 }
 void fragment(){
     vec3 n=normalize(NORMAL);
@@ -99,14 +107,25 @@ static func pick(stage,pixel:Array)->Dictionary:
 static func snapshot(stage, requested:Array)->Dictionary:
     var camera:Camera3D=stage.camera
     var size:=camera.get_viewport().get_visible_rect().size
+    # Performance's global counters can still describe the previous scene
+    # at frame_post_draw. Read the viewport that actually supplied the image.
+    var rid:=camera.get_viewport().get_viewport_rid()
+    var visible:=RenderingServer.VIEWPORT_RENDER_INFO_TYPE_VISIBLE
+    var shadow:=RenderingServer.VIEWPORT_RENDER_INFO_TYPE_SHADOW
+    var calls:=RenderingServer.VIEWPORT_RENDER_INFO_DRAW_CALLS_IN_FRAME
+    var faces:=RenderingServer.VIEWPORT_RENDER_INFO_PRIMITIVES_IN_FRAME
+    var draws:=RenderingServer.viewport_get_render_info(rid,visible,calls)
+    var shadows:=RenderingServer.viewport_get_render_info(rid,shadow,calls)
+    var count:=RenderingServer.viewport_get_render_info(rid,visible,faces)+RenderingServer.viewport_get_render_info(rid,shadow,faces)
     var ms:Array=stage.frame_ms.duplicate()
     ms.sort()
     var data:={"scene":stage.scene_id,"time":stage.elapsed,"playing":stage.play,
-        "reused":stage.reused,"parts":stage.spec.size(),"meshes":stage.meshes.size(),"batches":stage.batches,"completed":stage.finished,
+        "reused":stage.reused,"parts":stage.spec.size(),"meshes":stage.meshes.size(),
+        "batches":stage.batches,"batchedParts":stage.batched_parts,"completed":stage.finished,
         "triggers":stage.triggered,"history":stage.last_scenes,"contacts":stage.contact_log,
         "camera":{"position":array(camera.position),"target":array(stage.pivot),"viewport":[size.x,size.y],"fov":camera.fov},
-        "render":{"fps":Engine.get_frames_per_second(),"drawCalls":Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME),
-            "primitives":Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME),
+        "render":{"fps":Engine.get_frames_per_second(),"drawCalls":draws+shadows,
+            "shadowDraws":shadows,"primitives":count,
             "videoBytes":Performance.get_monitor(Performance.RENDER_VIDEO_MEM_USED),
             "frames":ms.size(),"medianMs":ms[ms.size()/2] if ms.size() else 0,
             "p95Ms":ms[floori(ms.size()*0.95)] if ms.size() else 0}}
@@ -130,6 +149,25 @@ static func snapshot(stage, requested:Array)->Dictionary:
             data.boundsIntersect=first.intersects(second)
     return data
 
+static func matches(key:String,focus:String)->bool:
+    return key==focus or key.begins_with(focus+"/") or key.begins_with(focus+"@")
+
+# A mixed batch's GPU slots need not match authoring order or numeric suffixes.
+# Two 16-bit words cover Geometry.BATCH_LIMIT, including noncontiguous matches.
+static func batch_mask(ids:PackedStringArray,focus:String,mats:Array)->ShaderMaterial:
+    var bits := Vector2i.ZERO
+    var selected := 0
+    for i in ids.size():
+        if not matches(ids[i],focus): continue
+        if i < 16: bits.x |= 1 << i
+        else: bits.y |= 1 << (i-16)
+        selected += 1
+    if selected == 0: return mats[0]
+    if selected == ids.size(): return mats[1]
+    var mixed:ShaderMaterial = mats[0].duplicate()
+    mixed.set_shader_parameter("selected_bits",bits)
+    return mixed
+
 # Hold the camera and pause simulation for all auxiliary passes. A black
 # background and linear tonemapping give the mask a stable zero point.
 static func begin_pass(stage,kind:String,span:float,focus:String)->Dictionary:
@@ -148,18 +186,24 @@ static func begin_pass(stage,kind:String,span:float,focus:String)->Dictionary:
         material.shader=shader
         material.set_shader_parameter("selected",selected)
         material.set_shader_parameter("index",-1)
+        material.set_shader_parameter("selected_bits",Vector2i.ZERO)
         material.set_shader_parameter("mode",mode)
         material.set_shader_parameter("span",maxf(0.01,span))
         mats.append(material)
     for draw in stage.container.find_children("*","GeometryInstance3D",true,false):
-        var key:String=draw.get_meta("part",draw.get_parent().get_meta("part",""))
-        var selected:=key==focus or key.begins_with(focus+"/") or key.begins_with(focus+"@")
         saved.overrides.append([draw,draw.material_override])
+        if mode!=3:
+            draw.material_override=mats[0]
+            continue
+        if draw.has_meta("batch_ids"):
+            draw.material_override=batch_mask(draw.get_meta("batch_ids"),focus,mats)
+            continue
+        var key:String=draw.get_meta("part",draw.get_parent().get_meta("part",""))
         if draw is MultiMeshInstance3D and focus.begins_with(key+"@") and stage.spec.has(focus):
             var single:ShaderMaterial=mats[0].duplicate()
             single.set_shader_parameter("index",int(focus.rsplit("@",true,1)[1]))
             draw.material_override=single
-        else:draw.material_override=mats[1 if selected else 0]
+        else:draw.material_override=mats[1 if matches(key,focus) else 0]
     return saved
 
 static func end_pass(saved:Dictionary)->void:

@@ -25,7 +25,34 @@ export function readProject(text: string): Project {
     return data;
 }
 
-const collections: Collection[] = ['meshes', 'materials', 'models', 'clips', 'textures', 'scenes'];
+export const collections: readonly Collection[] = Object.freeze([
+    'meshes',
+    'materials',
+    'models',
+    'clips',
+    'textures',
+    'scenes',
+]);
+
+function settings(project: Project, step: Extract<Edit, { op: 'scene' | 'model' }>) {
+    only(step, 'op id value remove', 'settings edit');
+    const scene = step.op === 'scene';
+    const owner: Record<string, unknown> = scene
+        ? reference(step.id, project.scenes, 'scene')
+        : reference(step.id, project.models, 'model');
+    const fields = scene ? 'camera environment game clips cues' : 'clips';
+    const value = step.value ?? {};
+    only(value, fields, 'settings');
+    const remove = step.remove ?? [];
+    check(Array.isArray(remove) && (Object.keys(value).length || remove.length), 'empty settings');
+    const optional = new Set(fields.split(' ').filter((field) => field !== 'camera'));
+    for (const key of remove) {
+        check(optional.delete(key) && !Object.hasOwn(value, key), 'settings removal');
+        delete owner[key];
+    }
+    // Replace each supplied setting as a unit. Omitted settings and all nodes survive.
+    Object.assign(owner, value);
+}
 
 /** Commit the entire batch or keep the input untouched. Forward references within a batch are legal. */
 export function editProject(project: Project, edits: readonly Edit[]): Project {
@@ -49,6 +76,24 @@ export function editProject(project: Project, edits: readonly Edit[]): Project {
                 else {
                     check(Object.hasOwn(table, step.id), 'unknown item ' + step.id);
                     delete table[step.id];
+                }
+                break;
+            }
+            case 'scene':
+            case 'model':
+                settings(next, step);
+                break;
+            case 'cue':
+            case 'removeCue': {
+                only(step, step.op === 'cue' ? 'op id scene value' : 'op id scene', 'cue edit');
+                const scene = reference(step.scene, next.scenes, 'scene');
+                if (step.op === 'cue') {
+                    check(step.value, 'cue value');
+                    (scene.cues ??= {})[step.id] = step.value;
+                } else {
+                    check(scene.cues && Object.hasOwn(scene.cues, step.id), 'missing cue');
+                    delete scene.cues[step.id];
+                    if (!Object.keys(scene.cues).length) delete scene.cues;
                 }
                 break;
             }
