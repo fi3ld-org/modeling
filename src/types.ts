@@ -11,6 +11,7 @@ import type { SurfacePull } from './nurbsControl.ts';
 import type { PackPaint } from './packPaint.ts';
 import type { Finish } from './pbr/index.ts';
 import type { Raster } from './pbr/raster/index.ts';
+import type { PhotoSource } from './pbr/photoSource.ts';
 import type { Fabric } from './fabric.ts';
 import type { Generator } from './generators.ts';
 import type { SculptLayerInput } from './geometry/types.ts';
@@ -52,6 +53,7 @@ export type Texture = (
           size?: number;
       })
     | ({ kind: 'raster' } & Raster)
+    | ({ kind: 'photo' } & PhotoSource)
 ) & { strokes?: Stroke[] };
 export type VectorTrack = {
     node: string;
@@ -224,6 +226,7 @@ export type Edit =
     | CageTransformEdit
     | { op: 'stroke'; id: string; index?: number; value: Stroke }
     | { op: 'finish'; id: string; value: Finish }
+    | { op: 'developPhoto'; id: string; options: PhotoSource['options'] }
     | { op: 'generate'; id: string; value: Generator }
     | { op: 'realize'; id: string }
     | { op: 'sculptLayer'; id: string; value: SculptLayerInput }

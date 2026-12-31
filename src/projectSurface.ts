@@ -101,7 +101,7 @@ function substrate(p: Project, key: string) {
     return {
         size,
         base: data,
-        credit: t.kind === 'raster' ? t.credit : 'Simulation · ' + key,
+        credit: t.kind === 'raster' || t.kind === 'photo' ? t.credit : 'Simulation · ' + key,
         orm: orm ?? new Uint8Array(data.length).fill(255),
     };
 }

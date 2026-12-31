@@ -1,12 +1,15 @@
 import { check, numbers, only } from '../../checks.ts';
 import { normalFromHeight } from '../index.ts';
 import { rasterCredit, type RasterMaps } from '../raster/index.ts';
+import { removeLighting } from './delight.ts';
 import { estimateHeight, grainRoughness, lightness, visibility } from './estimate.ts';
 import { balance } from './seams.ts';
 
 export type PhotoOptions = {
-    /** Border fraction per side (minimum two texels when active). Zero preserves RGB exactly. */
+    /** Border fraction per side (minimum two texels when active). Zero disables edge correction. */
     seam?: number;
+    /** Fraction of estimated broad shading removed from base color only. Defaults to zero. */
+    delight?: number;
     /** Which tones to raise. */
     direction?: 'light' | 'dark';
     /** Signed height range is scaled before normal and visibility estimation. */
@@ -25,7 +28,7 @@ export type PhotoOptions = {
 export function validatePhotoOptions(value: unknown): asserts value is PhotoOptions {
     only(
         value,
-        'seam direction contrast relief detail occlusion roughness metallic',
+        'seam delight direction contrast relief detail occlusion roughness metallic',
         'photo options'
     );
     const options = value as PhotoOptions;
@@ -33,6 +36,7 @@ export function validatePhotoOptions(value: unknown): asserts value is PhotoOpti
         check(options.direction === 'light' || options.direction === 'dark', 'photo direction');
     if ('seam' in options) numbers(options.seam, 0, 0.25, 'photo seam');
     for (const key of [
+        'delight',
         'contrast',
         'relief',
         'detail',
@@ -70,6 +74,7 @@ export function photoMaps(
     const credit = rasterCredit(source.credit);
     const {
         seam = 0.125,
+        delight = 0,
         direction = 'light',
         contrast = 1,
         detail = 0.65,
@@ -78,8 +83,12 @@ export function photoMaps(
         roughness,
         metallic = 0,
     } = options;
-    const base = balance(source.base, size, seam);
-    const light = lightness(base);
+    // Keep relief and roughness estimates independent of color correction.
+    const tile = balance(source.base, size, seam);
+    const light = lightness(tile);
+    const base = delight
+        ? balance(removeLighting(source.base, size, delight, !!seam), size, seam)
+        : tile;
     const height = estimateHeight(
         light,
         size,

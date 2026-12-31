@@ -146,6 +146,12 @@ export function editProject(project: Project, edits: readonly Edit[]): Project {
                 } else if (step.op === 'sculptLevel') {
                     only(step, 'op id level', 'sculpt level');
                     checkCagePaint(next, step.id);
+                    const level = mesh.modifiers?.find((m) => m.kind === 'multires');
+                    if (level && (level.preview ?? level.levels) !== step.level)
+                        check(
+                            !mesh.modifiers?.some((m) => m.kind === 'packUV' && m.seams),
+                            'Clear indexed UV seams before changing sculpt level.'
+                        );
                     next.meshes[step.id] = setSculptLevel(mesh, step.level);
                 } else if (step.op === 'sculptStrength') {
                     only(step, 'op id index strength', 'sculpt strength');
@@ -297,10 +303,20 @@ export function editProject(project: Project, edits: readonly Edit[]): Project {
                         : applyNurbsEdit(mesh, step);
                 break;
             }
+            case 'developPhoto': {
+                only(step, 'op id options', 'photo edit');
+                const source = reference(step.id, next.textures, 'texture');
+                check(source.kind === 'photo', 'a photo edit needs a photo texture');
+                source.options = step.options;
+                break;
+            }
             case 'finish': {
                 only(step, 'op id value', 'finish edit');
                 const source = reference(step.id, next.textures, 'texture');
-                check(source.kind !== 'raster', 'a finish needs a procedural palette');
+                check(
+                    source.kind !== 'raster' && source.kind !== 'photo',
+                    'a finish needs a procedural palette'
+                );
                 const { colors, seed, size, strokes } = source;
                 next.textures[step.id] = {
                     kind: 'finish',
@@ -344,6 +360,13 @@ export function editProject(project: Project, edits: readonly Edit[]): Project {
                 const mesh = reference(step.id, next.meshes, 'mesh');
                 check(mesh.kind !== 'solid', 'edit the operand of a solid');
                 const stack = (mesh.modifiers ??= []);
+                // Later seam selections address welded edges after the whole
+                // prefix. Replacing or removing the prefix can renumber them.
+                if (step.index !== undefined)
+                    check(
+                        !stack.some((m, i) => i > step.index! && m.kind === 'packUV' && m.seams),
+                        'Clear indexed UV seams before replacing upstream modifiers.'
+                    );
                 updateStack(stack, step, 'modifier', step.op === 'removeModifier');
                 if (!stack.length) delete mesh.modifiers;
                 break;

@@ -1,6 +1,8 @@
-import { atlasCharts, verifyAtlasCharts } from './atlasCharts.ts';
+import { atlasCharts, verifyAtlasCharts, type Charts } from './atlasCharts.ts';
+import { conformalCharts, seamMask } from './atlasConformal.ts';
+import { checkIds } from './selection.ts';
 import { atlasLayout } from './atlasLayout.ts';
-import { topology } from './topology.ts';
+import { next, topology } from './topology.ts';
 import { estimateUVCuts, uvWriter } from './uv.ts';
 import { count, fields, finite, flag, requireValue } from './validation.ts';
 import type { Surface } from './surface.ts';
@@ -19,14 +21,21 @@ function rectangular(recipe: Geometry, source: Pack['source']) {
 }
 
 export function estimateAtlas(size: MeshEstimate, m: Pack, recipe: Geometry) {
-    fields(m, 'kind source padding rotate');
+    fields(m, 'kind source padding rotate seams');
     requireValue(
-        m.source === undefined || m.source === 'box' || m.source === 'uv',
+        m.source === undefined ||
+            m.source === 'box' ||
+            m.source === 'uv' ||
+            m.source === 'conformal',
         'Invalid atlas source'
     );
     if (m.padding !== undefined) finite(m.padding, 1 / 16384, 0.125);
     if (m.rotate !== undefined) flag(m.rotate);
-    if (rectangular(recipe, m.source)) return size;
+    if (m.seams !== undefined) {
+        requireValue(m.source === 'conformal', 'Explicit seams require conformal projection');
+        checkIds(m.seams, 3 * size.triangles);
+    }
+    if (!m.seams && rectangular(recipe, m.source)) return size;
     requireValue(size.triangles <= 32768, 'UV atlas supports up to 32768 input triangles');
     return estimateUVCuts(size);
 }
@@ -62,7 +71,7 @@ function verifyLayout(
             const i = 6 * face;
             const area = area2(packed, i);
             requireValue(
-                area * area2(uv, i) > 0,
+                area * area2(uv, i) > 0 && (atlas.source !== 'conformal' || area > 0),
                 'Collapsed or inverted UV island at render precision'
             );
             atlas.coverage += Math.abs(area) / 2;
@@ -117,17 +126,16 @@ function packGrid(mesh: Surface, source: UVAtlas['source'], padding: number) {
     };
 }
 
-export function packUV(
-    mesh: Surface,
-    { source = 'box', padding = 1 / 256, rotate = true }: Pack,
-    recipe: Geometry
+function arrange(
+    { uv, charts }: Charts,
+    source: UVAtlas['source'],
+    padding: number,
+    rotate: boolean
 ) {
-    if (rectangular(recipe, source)) return packGrid(mesh, source, padding);
-    const { uv, charts } = atlasCharts(mesh, topology(mesh), source);
     const { scale, placements } = atlasLayout(charts, padding, rotate);
     const packed = Array<number>(uv.length);
-    const islandByFace = new Uint16Array(mesh.indices.length / 3);
-    const islands = charts.map(({ faces, min, max }, id) => {
+    const islandByFace = new Uint16Array(uv.length / 6);
+    const islands = charts.map(({ faces, min, max, fallback }, id) => {
         const { origin, rotated } = placements[id];
         for (const face of faces) {
             islandByFace[face] = id;
@@ -138,10 +146,60 @@ export function packUV(
                 packed[i + 1] = Math.fround(origin[1] + scale * (rotated ? x : y));
             }
         }
-        return { firstTriangle: faces[0], triangles: faces.length, min, max, origin, rotated };
+        return {
+            firstTriangle: faces[0],
+            triangles: faces.length,
+            min,
+            max,
+            origin,
+            rotated,
+            ...(fallback && { fallback }),
+        };
     });
     const atlas = { source, padding, scale, islandByFace, islands, coverage: 0 };
     verifyLayout(uv, packed, atlas, charts);
+    return { atlas, packed };
+}
+
+export function packUV(
+    mesh: Surface,
+    { source = 'box', padding = 1 / 256, rotate = true, seams }: Pack,
+    recipe: Geometry
+) {
+    if (!seams && rectangular(recipe, source)) return packGrid(mesh, source, padding);
+    const t = topology(mesh);
+    function choose() {
+        if (source !== 'conformal')
+            return arrange(atlasCharts(mesh, t, source), source, padding, rotate);
+        const cuts = seamMask(t, seams);
+        const { candidate, fallback } = conformalCharts(mesh, t, cuts);
+        try {
+            const result = arrange(candidate, source, padding, rotate);
+            if (cuts) {
+                const { packed } = result;
+                function same(i: number, j: number) {
+                    return (
+                        packed[2 * i] === packed[2 * j] && packed[2 * i + 1] === packed[2 * j + 1]
+                    );
+                }
+                for (let i = 0; i < cuts.length; i++) {
+                    const j = t.twin[i];
+                    if (cuts[i] && j > i)
+                        requireValue(
+                            !same(i, next(j)) || !same(next(i), j),
+                            'Collapsed conformal seam'
+                        );
+                }
+            }
+            return result;
+        } catch (error) {
+            // A valid double-precision solve can still collapse after
+            // packing into Float32. Retry once with the proven projections.
+            if (!(error instanceof RangeError) || candidate === fallback) throw error;
+            return arrange(fallback, source, padding, rotate);
+        }
+    }
+    const { atlas, packed } = choose();
     const write = uvWriter(mesh);
     for (let i = 0; i < mesh.indices.length; i++) write(i, packed[2 * i], packed[2 * i + 1]);
     mesh.atlas = atlas;
@@ -153,7 +211,7 @@ export function islandAtTriangle(mesh: Pick<Mesh, 'atlas'>, triangle: number) {
     const a = mesh.atlas;
     if (!a) return;
     const id = a.islandByFace[count(triangle, 0, a.islandByFace.length - 1)];
-    const { origin, rotated, min, max, firstTriangle, triangles } = a.islands[id];
+    const { origin, rotated, min, max, firstTriangle, triangles, fallback } = a.islands[id];
     const s = a.scale;
     const matrix = rotated
         ? [
@@ -164,5 +222,13 @@ export function islandAtTriangle(mesh: Pick<Mesh, 'atlas'>, triangle: number) {
               [s, 0, origin[0] - s * min[0]],
               [0, s, origin[1] - s * min[1]],
           ];
-    return { id, firstTriangle, triangles, source: a.source, scale: s, matrix };
+    return {
+        id,
+        firstTriangle,
+        triangles,
+        source: a.source,
+        scale: s,
+        matrix,
+        ...(fallback && { fallback }),
+    };
 }

@@ -8,7 +8,8 @@ import type { Point2 } from './types.ts';
 const MAX_FACES = 32_768;
 const MAX_CHARTS = 512;
 
-type Chart = { faces: number[]; min: Point2; max: Point2 };
+export type Chart = { faces: number[]; min: Point2; max: Point2; fallback?: 'box' };
+export type Charts = { uv: number[]; charts: Chart[] };
 type Bounds = {
     x0: number;
     y0: number;
@@ -206,7 +207,7 @@ function project(mesh: Surface, t: Topology, source: 'uv' | 'box') {
 
 /** Group edge-connected faces without changing the source. UV pairs follow the
  * original triangle corners, even when one render vertex needs multiple charts. */
-export function atlasCharts(mesh: Surface, t: Topology, source: 'box' | 'uv') {
+export function atlasCharts(mesh: Surface, t: Topology, source: 'box' | 'uv', cuts?: Uint8Array) {
     const { uv, sides } = project(mesh, t, source);
     const { accept, signs, leaves } = detector(uv);
     const charts: Chart[] = [];
@@ -215,12 +216,21 @@ export function atlasCharts(mesh: Surface, t: Topology, source: 'box' | 'uv') {
     function same(i: number, j: number) {
         return uv[2 * i] === uv[2 * j] && uv[2 * i + 1] === uv[2 * j + 1];
     }
+    function claim(face: number, chart: number) {
+        assigned[face] = 1;
+        if (!cuts) return;
+        // A path around the endpoint of a marked seam must not rejoin
+        // its two sides in the same planar fallback chart.
+        for (let i = 3 * face; i < 3 * face + 3; i++) {
+            if (cuts[i] && t.twin[i] >= 0) tried[Math.floor(t.twin[i] / 3)] = chart;
+        }
+    }
     for (let seed = 0; seed < leaves.length; seed++) {
         if (assigned[seed]) continue;
         const chart = charts.length + 1;
         requireValue(chart <= MAX_CHARTS, 'UV atlas chart budget exceeded');
         requireValue(accept(seed, chart), 'Invalid UV chart seed');
-        assigned[seed] = 1;
+        claim(seed, chart);
         const faces = [seed];
         const min: Point2 = [Infinity, Infinity],
             max: Point2 = [-Infinity, -Infinity];
@@ -248,7 +258,7 @@ export function atlasCharts(mesh: Surface, t: Topology, source: 'box' | 'uv') {
                 // A failed overlap can never become valid as this chart grows.
                 tried[other] = chart;
                 if (!accept(other, chart)) continue;
-                assigned[other] = 1;
+                claim(other, chart);
                 faces.push(other);
             }
         }
@@ -257,15 +267,15 @@ export function atlasCharts(mesh: Surface, t: Topology, source: 'box' | 'uv') {
     return { uv, charts };
 }
 
-/** Recheck final render coordinates within each island. Inter-chart gutters are
- * enforced by the packer. A rounding-induced intersection rejects the result. */
-export function verifyAtlasCharts(uv: number[], charts: readonly { faces: number[] }[]): void {
+/** Return the first internal overlap of each chart, under one shared search budget. */
+export function chartConflicts(uv: number[], charts: readonly { faces: number[] }[]) {
     requireValue(
         Array.isArray(charts) && charts.length > 0 && charts.length <= MAX_CHARTS,
         'UV atlas chart count'
     );
     const { accept, leaves } = detector(uv);
     const seen = new Uint8Array(leaves.length);
+    const conflicts = new Map<number, number>();
     for (let i = 0; i < charts.length; i++) {
         requireValue(charts[i] && typeof charts[i] === 'object', 'Invalid UV atlas chart');
         list(charts[i].faces, 1, leaves.length);
@@ -273,11 +283,16 @@ export function verifyAtlasCharts(uv: number[], charts: readonly { faces: number
             count(id, 0, leaves.length - 1);
             requireValue(!seen[id], 'Duplicate UV atlas face');
             seen[id] = 1;
-            requireValue(
-                accept(id, i + 1),
-                'Overlapping packed UVs in chart ' + i + ' at face ' + id
-            );
+            if (!conflicts.has(i) && !accept(id, i + 1)) conflicts.set(i, id);
         }
     }
     requireValue(!seen.includes(0), 'Missing UV atlas face');
+    return conflicts;
+}
+
+/** Recheck final render coordinates within each island. Inter-chart gutters are
+ * enforced by the packer. A rounding-induced intersection rejects the result. */
+export function verifyAtlasCharts(uv: number[], charts: readonly { faces: number[] }[]): void {
+    for (const [i, id] of chartConflicts(uv, charts))
+        throw new RangeError('Overlapping packed UVs in chart ' + i + ' at face ' + id);
 }

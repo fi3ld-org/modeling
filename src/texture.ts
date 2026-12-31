@@ -2,6 +2,7 @@ import type { Texture, Pattern } from './types.ts';
 import { prepareInk, rgb } from './ink.ts';
 import { finishPixels } from './pbr/index.ts';
 import { decodeRaster } from './pbr/raster/index.ts';
+import { developPhoto } from './pbr/photoSource.ts';
 import { without } from './checks.ts';
 
 export function randomSource(seed: number) {
@@ -23,8 +24,11 @@ export type PixelMaps = {
 export function texturePixels(t: Texture): PixelMaps {
     const size = t.size ?? 128;
     const ink = t.strokes !== undefined ? prepareInk(t.strokes, size) : undefined;
-    if (t.kind === 'raster') {
-        const { base, orm, normal, height } = decodeRaster(without(t, 'kind', 'strokes'));
+    if (t.kind === 'raster' || t.kind === 'photo') {
+        const { base, orm, normal, height } =
+            t.kind === 'photo'
+                ? developPhoto(without(t, 'kind', 'strokes'))
+                : decodeRaster(without(t, 'kind', 'strokes'));
         return { size, data: ink ? ink.paint(base) : base, orm, normal, ...(height && { height }) };
     }
     if (t.kind === 'finish') {

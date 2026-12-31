@@ -23,12 +23,21 @@ function frameSize(width, height) {
     if (width * height > 16_777_216) throw new Error('Use up to 16 megapixels');
 }
 
+function filter(denoise, prefilter) {
+    if (
+        typeof denoise !== 'boolean' ||
+        (prefilter !== undefined && (!denoise || !['accurate', 'fast'].includes(prefilter)))
+    )
+        throw new Error('Use an accurate or fast prefilter with denoising.');
+    return prefilter === 'fast' ? ' denoiser_prefilter="fast"' : '';
+}
+
 // The bridge takes compiled data and an observed pose. Projects cannot provide
 // XML, node programs, filenames, command arguments, or paths to the renderer.
 export function describePose(
     project,
     pose,
-    { width, height, denoise = false, aperture, focus },
+    { width, height, denoise = false, prefilter, aperture, focus },
     asset
 ) {
     frameSize(width, height);
@@ -58,7 +67,11 @@ export function describePose(
     emit.push(
         '<cycles>',
         '<film exposure="' + scalar(env.exposure ?? 0.9) + '"/>',
-        '<integrator max_bounce="7" use_denoise="' + !!denoise + '" denoise_use_gpu="false"/>',
+        '<integrator max_bounce="7" use_denoise="' +
+            denoise +
+            '" denoise_use_gpu="false"' +
+            filter(denoise, prefilter) +
+            '/>',
         camera(pose.camera, width, height, aperture, focus),
         lights(env, center, span)
     );
@@ -96,6 +109,8 @@ export function renderStill(project, options = {}) {
         width = 1280,
         height = 720,
         denoise = false,
+        prefilter,
+        device = 'CPU',
         threads = 4,
         aperture,
         focus,
@@ -104,7 +119,8 @@ export function renderStill(project, options = {}) {
     frameSize(width, height);
     integer(samples, 4096, 'samples');
     integer(threads, 256, 'threads');
-    if (typeof denoise !== 'boolean') throw new Error('Expected boolean denoise');
+    filter(denoise, prefilter);
+    if (!['CPU', 'METAL'].includes(device)) throw new Error('Use device CPU or METAL.');
     const start = performance.now();
     const pose = capturePose(project, { ...poseOptions, width, height });
     const posed = performance.now();
@@ -122,7 +138,7 @@ export function renderStill(project, options = {}) {
         const { xml, ...stats } = describePose(
             project,
             pose,
-            { width, height, denoise, aperture, focus },
+            { width, height, denoise, prefilter, aperture, focus },
             asset
         );
         asset('scene.xml', xml);
@@ -130,6 +146,8 @@ export function renderStill(project, options = {}) {
         const result = spawnSync(
             process.env.CYCLES || 'cycles',
             [
+                '--device',
+                device,
                 '--background',
                 '--quiet',
                 '--width',
@@ -170,6 +188,8 @@ export function renderStill(project, options = {}) {
                 height,
                 samples,
                 denoise,
+                device,
+                ...(denoise && { prefilter: prefilter ?? 'accurate' }),
                 threads,
                 poseMs: posed - start,
                 prepareMs: prepared - posed,
@@ -198,6 +218,8 @@ async function main() {
         'height',
         'samples',
         'threads',
+        'device',
+        'prefilter',
         'aperture',
         'focus',
     ];
@@ -219,12 +241,12 @@ async function main() {
         statSync(input).size > 2_000_000
     )
         throw new Error(
-            'Usage: node scripts/still.mjs FILE.simulation OUTPUT.png|OUTPUT.exr [--scene ID --time SECONDS | --take ID --tick N] [--width N --height N --samples N --threads N --denoise --aperture RADIUS --focus DISTANCE]'
+            'Usage: node scripts/still.mjs FILE.simulation OUTPUT.png|OUTPUT.exr [--scene ID --time SECONDS | --take ID --tick N] [--width N --height N --samples N --threads N --device CPU|METAL --denoise --prefilter accurate|fast --aperture RADIUS --focus DISTANCE]'
         );
     const settings = Object.fromEntries(
         Object.entries(values).map(([k, v]) => [
             k,
-            ['scene', 'take', 'denoise'].includes(k) ? v : Number(v),
+            ['scene', 'take', 'denoise', 'device', 'prefilter'].includes(k) ? v : Number(v),
         ])
     );
     const start = performance.now();

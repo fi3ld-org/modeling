@@ -17,6 +17,9 @@ export function requireIndependentModifiers(cage: Cage) {
                 throw new Error(
                     'Clear face-specific UV projections before changing cage topology.'
                 );
+            case 'packUV':
+                if (!modifier.seams) break;
+                throw new Error('Clear indexed UV seams before changing cage topology.');
             case 'transformSelection':
             case 'splitEdges':
             case 'extrudeFaces':

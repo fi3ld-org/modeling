@@ -77,6 +77,25 @@ test('standalone scene uses angular camera projection, shared assets and corner 
     nonNumeric.nodes[1].matrix[13] = '"><include';
     assert.throws(() => describePose(project, nonNumeric, options, () => {}), /finite/);
     assert.throws(() => renderStill(project, { threads: 0 }), /threads/);
+    assert.throws(() => renderStill(project, { device: '--device METAL' }), /device/);
+    assert.throws(() => renderStill(project, { prefilter: 'fast' }), /prefilter/);
+    assert.throws(
+        () =>
+            describePose(
+                project,
+                observed,
+                { ...options, denoise: true, prefilter: 'fast" ' },
+                () => {}
+            ),
+        /prefilter/
+    );
+    const quick = describePose(
+        project,
+        observed,
+        { ...options, denoise: true, prefilter: 'fast' },
+        () => {}
+    ).xml;
+    assert.match(quick, /denoiser_prefilter="fast"/);
     assert.throws(() => renderStill(project, { width: 8192, height: 8192 }), /megapixels/);
 });
 test('a posed UV tangent follows the turned surface, and transparent unlit materials stay transparent', () => {

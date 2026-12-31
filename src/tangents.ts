@@ -20,7 +20,10 @@ function components(project: Project) {
             if (!mesh) continue;
             if (material) {
                 const texture = project.materials[material].texture;
-                if (texture && ['finish', 'raster'].includes(project.textures[texture].kind))
+                if (
+                    texture &&
+                    ['finish', 'raster', 'photo'].includes(project.textures[texture].kind)
+                )
                     used.add(mesh);
             }
             for (const target of morph?.targets ?? []) {

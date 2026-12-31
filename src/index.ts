@@ -24,6 +24,7 @@ export {
 export * from './projectSurface.ts';
 export * from './contact.ts';
 export * from './pbr/photo/index.ts';
+export * from './pbr/photoSource.ts';
 export * from './pbr/bake/index.ts';
 export { SurfaceIndex, type SurfaceHit as ClosestSurfaceHit } from './geometry/proximity.ts';
 export * from './geometry/conform.ts';

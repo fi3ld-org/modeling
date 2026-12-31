@@ -553,6 +553,17 @@ orientation and endpoints. Incompatible projections, seams and overlapping
 interiors start additional islands. Two disjoint regions can still share an
 edge or a point in the source.
 
+On curved surfaces, try `source: 'conformal'` to reduce angle distortion.
+It fits a least-squares conformal map to each suitable connected patch.
+Optionally pass `seams: [edgeId, ...]` with 1 to 256 welded edge IDs from
+the mesh at that step. Recheck them when earlier modifiers change topology.
+The solver can add cuts of its own. It retries smaller charts within a
+bounded amount of work. A chart that cannot be laid out reliably falls
+back to the box projection with those cuts. Check `fallback: 'box'` on
+the resulting islands. Inspect the result with a checker and compare
+stretch, area and packing density. Unwrap before painting. To keep paint
+in its original UV coordinates use the separate UV repacking edit.
+
 The layout packs bounding rectangles at one scale, with optional quarter turns
 enabled by default. Set `rotate: false` to fix their orientation. `padding`
 reserves a margin on each side in normalized UV units, from 1/16384 to 1/8.

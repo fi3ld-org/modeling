@@ -1,4 +1,5 @@
 import { scalar, vector, lightColor } from './materials.mjs';
+import { world } from './sky.mjs';
 
 const radians = Math.PI / 180;
 function cross([x, y, z], [a, b, c]) {
@@ -84,14 +85,7 @@ export function pointLamp(node, light) {
 }
 
 export function lights(env, center, span) {
-    const fill = env.fill ?? 0.8;
-    const background = env.horizon ?? env.sky ?? '#a7c7df';
-    let body =
-        '<background><background name="dome" color="' +
-        lightColor(background) +
-        '" strength="' +
-        scalar(fill * 0.62) +
-        '"/><connect from="dome background" to="output surface"/></background>';
+    let body = world(env);
     body +=
         '<shader name="lum"><emission name="e" color="1 1 1" strength="1"/><connect from="e emission" to="output surface"/></shader>';
     body += '<light light_type="background" strength="1 1 1" use_mis="true"/>';

@@ -17,7 +17,14 @@ export type TopologyModifier =
     | { kind: 'fillBoundary'; boundary: number }
     | { kind: 'bridgeBoundaries'; boundaries: [number, number]; offset?: number }
     | { kind: 'splitEdges'; edges: number[]; ratio?: number }
-    | { kind: 'packUV'; source?: 'box' | 'uv'; padding?: number; rotate?: boolean }
+    | {
+          kind: 'packUV';
+          source?: 'box' | 'uv' | 'conformal';
+          padding?: number;
+          rotate?: boolean;
+          /** Extra cuts at welded edge IDs, only for conformal unwrapping. */
+          seams?: number[];
+      }
     | {
           kind: 'projectUV';
           projection: 'planar' | 'box' | 'cylindrical' | 'spherical';
@@ -257,7 +264,7 @@ export type Geometry = Shape & { modifiers?: Modifier[] };
 
 /** Final UV islands. Only the coordinates, indices and shading data go to the renderer. */
 export type UVAtlas = {
-    source: 'box' | 'uv';
+    source: 'box' | 'uv' | 'conformal';
     padding: number;
     scale: number;
     coverage: number;
@@ -269,6 +276,7 @@ export type UVAtlas = {
         max: Point2;
         origin: Point2;
         rotated: boolean;
+        fallback?: 'box';
     }[];
 };
 

@@ -248,10 +248,38 @@ resources if their original detail is no longer needed.
   Choose 64, 128 or 256 pixels. The combined projection and ambient
   occlusion budget is 262,144 rays. Reduce sample count or size if needed.
 - `photoMaps` estimates local relief and occlusion from an existing texture.
-  Use `options.seam:0` to keep original colors, adjust `direction` between
+  Use `options.seam:0` with `delight:0` to keep original colors, adjust `direction` between
   `light` and `dark` and set `roughness` and `metallic` for a known material.
   Lighting, reflectivity and actual depth are ambiguous in a single photo.
   Prefer measured maps when available.
+
+### Revisit a photographic material
+
+Use `encodePhoto` to embed the original square RGB8 sample in a project.
+Input rows run from top to bottom. Choose 64, 128, 256 or 512 pixels per
+side. Keep the creator and license in `credit`. An original procedural tile
+or an image from a texture generator can supply the same base colors.
+
+```ts
+const source = encodePhoto(
+    { size: 128, base: rgbBytes, credit: 'Blue leaf · studio sample' },
+    { delight: 0.4, relief: 0.25, roughness: 0.36 }
+)
+const preview = developPhoto(source)
+const put = { op: 'put', collection: 'textures', id: 'leaf',
+    value: { kind: 'photo', ...source } }
+const change = { op: 'developPhoto', id: 'leaf',
+    options: { delight: 0.5, relief: 0.18, roughness: 0.31 } }
+```
+
+Attach the texture to a material and inspect it under moving light. Each
+`developPhoto` edit replaces the entire set of estimation options. An
+empty object restores the defaults. The original sample, credit and
+subsequent brush strokes survive every adjustment. Use `delight` from 0
+(default) to 1 to reduce broad shading in the base color. It limits local
+corrections to two stops in either direction and can also remove intended
+color gradients. `detail` controls broad shading in the height estimate
+independently. `seam` blends opposing borders for a repeating tile.
 
 ## Paint a texture
 
@@ -649,7 +677,7 @@ These optional local commands accept the same saved document. Set `GODOT` to
 a local Godot 4 executable. The movie exporter needs a graphics context. It
 runs a separate viewport and may briefly open a small window. An installed
 [standalone Cycles](https://www.cycles-renderer.org/) executable in `CYCLES`
-enables a CPU path-traced still. Neither command needs a running editor.
+enables a path-traced still. Neither command needs a running editor.
 
 ```sh
 node scripts/movie.mjs camera.simulation --out reel --width 960 --height 720 --length 4 --fps 24
@@ -676,6 +704,12 @@ node scripts/still.mjs camera.simulation studio.png --time 2 --width 960 --heigh
   Open Image Denoise in the standalone build. To opt into physical depth
   of field add `--aperture 0.045 --focus 3.81`. These are a lens radius
   and a distance down the optical axis, both in scene units.
+  CPU is the default. To use Apple hardware with a Metal-enabled
+  executable, confirm `METAL` in `"$CYCLES" --list-devices`, then pass
+  `--device METAL`. Time the first run separately because kernel setup can
+  dominate. Denoising uses the accurate prefilter by default. Try
+  `--denoise --prefilter fast` for iterative previews and check fine
+  detail again with the accurate filter before delivery.
 - **Color.** The standalone build must support float OpenEXR with
   scanline ZIP. Give the CLI an `.exr` output for the scene-linear plate
   with film exposure, before the display transform. The usual `.png` path
@@ -685,6 +719,9 @@ node scripts/still.mjs camera.simulation studio.png --time 2 --width 960 --heigh
 - **Comparison.** Match the scene, tick and framing first. The interactive
   player uses real-time materials, environment lighting and post-processing.
   Cycles reconstructs lights and physical surfaces for indirect transport.
+  A studio softbox or nonzero sky fill selects a gradient world with
+  a separate ambient mix for indirect rays. Simple scenes keep their
+  constant background and ambient lighting.
   Screen-space effects, animated water shading, parallax and tone mapping
   differ. Use the player frames when exact gameplay appearance matters.
   Keep the original document alongside both outputs.

@@ -69,7 +69,7 @@ function copyAtlas(a: UVAtlas, triangles: number): UVAtlas {
     );
     list(a.islands, 1, 512);
     const islands: UVAtlas['islands'] = a.islands.map(
-        ({ min, max, origin, rotated, firstTriangle, triangles }) => {
+        ({ min, max, origin, rotated, firstTriangle, triangles, fallback }) => {
             list(min, 2, 2);
             list(max, 2, 2);
             list(origin, 2, 2);
@@ -78,6 +78,7 @@ function copyAtlas(a: UVAtlas, triangles: number): UVAtlas {
                 max: [...max],
                 origin: [...origin],
                 rotated,
+                ...(fallback && { fallback }),
                 firstTriangle,
                 triangles,
             };

@@ -1,40 +1,46 @@
 import { clamp } from '../noise.ts';
 
-const linear = Float32Array.from({ length: 256 }, (_, i) => {
-    const c = i / 255;
+export function decodeByte(value: number) {
+    const c = value / 255;
     return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
-});
+}
+
+export const linear = Float32Array.from({ length: 256 }, (_, i) => decodeByte(i));
+
+export function luminance(rgb: Uint8Array, i: number) {
+    return 0.2126 * linear[rgb[i]] + 0.7152 * linear[rgb[i + 1]] + 0.0722 * linear[rgb[i + 2]];
+}
 
 // Perceptual lightness keeps shadow detail. This is a shape cue, not a
 // measurement of distance or reflectance from a calibrated light source.
 export function lightness(rgb: Uint8Array) {
     const out = new Float32Array(rgb.length / 3);
     for (let p = 0; p < out.length; p++) {
-        const i = p * 3;
-        const y =
-            0.2126 * linear[rgb[i]] + 0.7152 * linear[rgb[i + 1]] + 0.0722 * linear[rgb[i + 2]];
+        const y = luminance(rgb, p * 3);
         out[p] = y > 216 / 24389 ? (116 * Math.cbrt(y) - 16) / 100 : y * (24389 / 2700);
     }
     return out;
 }
 
-// Separable running sum with toroidal addressing. Linear work even for
-// the broad illumination estimate at the largest supported resolution.
-function blur(data: Float32Array, size: number, radius: number) {
+// Separable running sum, wrapping a tile or reflecting an unjoined photograph.
+export function blur(data: Float32Array, size: number, radius: number, reflect = false) {
     const tmp = new Float32Array(data.length),
         result = new Float32Array(data.length);
-    const mask = size - 1,
-        width = 2 * radius + 1;
+    const mask = (reflect ? size * 2 : size) - 1,
+        width = 2 * radius + 1,
+        index = new Uint16Array(size + width);
+    for (let k = 0; k < index.length; k++) {
+        const x = (k - radius) & mask;
+        index[k] = x < size ? x : mask - x;
+    }
     function pass(input: Float32Array, output: Float32Array, step: number, stride: number) {
         for (let i = 0; i < size; i++) {
             const line = i * stride;
             let sum = 0;
-            for (let k = -radius; k <= radius; k++) sum += input[line + step * (k & mask)];
+            for (let k = 0; k < width; k++) sum += input[line + step * index[k]];
             for (let j = 0; j < size; j++) {
                 output[line + j * step] = sum / width;
-                sum +=
-                    input[line + step * ((j + radius + 1) & mask)] -
-                    input[line + step * ((j - radius) & mask)];
+                sum += input[line + step * index[j + width]] - input[line + step * index[j]];
             }
         }
     }

@@ -21,6 +21,7 @@ import { MAX_LINKS, validateSkinDefinition } from './skin/linked.ts';
 import { validateTakes } from './take.ts';
 import { validateFinish } from './pbr/index.ts';
 import { validateRaster } from './pbr/raster/index.ts';
+import { validatePhoto } from './pbr/photoSource.ts';
 import { validateFabric } from './fabric.ts';
 import { expandGenerators, type GeneratorPass } from './generators.ts';
 import type {
@@ -71,9 +72,9 @@ function material(m: Material, p: Project) {
         coatRoughness: [0, 1],
     });
     const map = m.texture === undefined ? undefined : reference(m.texture, p.textures, 'texture');
-    const physical = map?.kind === 'finish' || map?.kind === 'raster';
+    const physical = map?.kind === 'finish' || map?.kind === 'raster' || map?.kind === 'photo';
     if (m.normalScale !== undefined || m.heightScale !== undefined)
-        check(physical, 'normal or height needs a finish or raster');
+        check(physical, 'normal or height needs a finish or raster or photo');
     if (m.heightScale !== undefined && map?.kind === 'raster')
         check(map.height, 'missing raster height');
     if (m.coatRoughness !== undefined) check(m.coat !== undefined, 'coat roughness needs a coat');
@@ -512,6 +513,8 @@ export function checkedCompilation(input: unknown, pass?: GeneratorPass): Projec
         const t = p.textures[name];
         if (t?.kind === 'raster') {
             validateRaster(without(t, 'kind', 'strokes'));
+        } else if (t?.kind === 'photo') {
+            validatePhoto(without(t, 'kind', 'strokes'));
         } else {
             if (t?.kind === 'finish') {
                 only(t, 'kind colors seed size strokes finish', 'finish texture');
