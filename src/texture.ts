@@ -3,6 +3,7 @@ import { prepareInk, rgb } from './ink.ts';
 import { finishPixels } from './pbr/index.ts';
 import { decodeRaster } from './pbr/raster/index.ts';
 import { developPhoto } from './pbr/photoSource.ts';
+import type { WrapReport } from './pbr/wrap/index.ts';
 import { without } from './checks.ts';
 
 export function randomSource(seed: number) {
@@ -20,8 +21,9 @@ export type PixelMaps = {
     orm?: Uint8Array;
     normal?: Uint8Array;
     height?: Uint8Array;
+    wrap?: WrapReport;
 };
-export function texturePixels(t: Texture): PixelMaps {
+export function texturePixels(t: Exclude<Texture, { kind: 'wrap' }>): PixelMaps {
     const size = t.size ?? 128;
     const ink = t.strokes !== undefined ? prepareInk(t.strokes, size) : undefined;
     if (t.kind === 'raster' || t.kind === 'photo') {

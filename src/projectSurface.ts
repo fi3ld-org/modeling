@@ -4,6 +4,7 @@ import { checkedProject } from './validate.ts';
 import { editProject, emptyProject } from './project.ts';
 import { compileProject, type CompileOptions } from './compile.ts';
 import { texturePixels } from './texture.ts';
+import { wrappedPixels } from './projectTextures.ts';
 import { localOverrides, skinDonor } from './skin/linked.ts';
 import { checkAnchors } from './skin/resolve.ts';
 import type { SkinBinding } from './skin.ts';
@@ -95,13 +96,27 @@ async function meshPair(p: Project, from: string, to: string, options: CompileOp
     return { source: meshes[from], target: meshes[to] };
 }
 
-function substrate(p: Project, key: string) {
+async function substrate(p: Project, key: string, options: CompileOptions) {
     const t = reference(key, p.textures, 'texture');
-    const { size, data, orm } = texturePixels(t);
+    const donor = t.kind === 'wrap' ? reference(t.source, p.textures, 'wrap source') : t;
+    check(donor.kind !== 'wrap', 'a projection needs a direct texture');
+    const base = texturePixels(donor);
+    const { size, data, orm } =
+        t.kind === 'wrap'
+            ? await wrappedPixels(
+                  t,
+                  (await meshPair(p, t.mesh, t.mesh, options)).source,
+                  base,
+                  options.signal
+              )
+            : base;
     return {
         size,
         base: data,
-        credit: t.kind === 'raster' || t.kind === 'photo' ? t.credit : 'Simulation · ' + key,
+        credit:
+            donor.kind === 'raster' || donor.kind === 'photo'
+                ? donor.credit
+                : 'Simulation · ' + key,
         orm: orm ?? new Uint8Array(data.length).fill(255),
     };
 }
@@ -172,12 +187,12 @@ async function makeAsset(
     if (op === 'photoMaps') {
         only(step, 'op id from options mode', 'photo maps');
         if ('options' in step) validatePhotoOptions(step.options);
-        const { base, size, credit } = substrate(p, from);
+        const { base, size, credit } = await substrate(p, from, options);
         maps = photoMaps({ base, size, credit }, step.options);
     } else {
         only(step, 'op id from to options base mode', 'surface bake');
         validateBakeOptions(step.options);
-        const base = 'base' in step ? substrate(p, step.base!) : undefined;
+        const base = 'base' in step ? await substrate(p, step.base!, options) : undefined;
         if (base) check(!step.options.credit, 'underlay credit is preserved');
         const { source, target } = await meshPair(p, from, step.to, options);
         const settings = base

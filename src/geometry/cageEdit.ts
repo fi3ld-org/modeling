@@ -27,6 +27,8 @@ export function requireIndependentModifiers(cage: Cage) {
             case 'deleteFaces':
             case 'fillBoundary':
             case 'bridgeBoundaries':
+            case 'bevel':
+                if (modifier.kind === 'bevel' && modifier.edges === 'sharp') break;
                 throw new Error(
                     'Remove modifiers targeting surface elements before changing cage topology.'
                 );

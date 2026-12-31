@@ -1,5 +1,6 @@
 import { offset, position } from './math.ts';
 import {
+    bendDegrees,
     checkIds,
     countKind,
     edgeFaces,
@@ -136,6 +137,7 @@ function readItem(
                 faces: edgeFaces(t, id),
                 boundary: j === -1 ? t.boundaryIds[vertices[0]] : null,
                 length: Math.hypot(...offset(positions[0], positions[1], -1)),
+                bendDegrees: bendDegrees(t, i),
                 split: pairs.some(([a, b]) => a !== b),
                 uvSeam: pairs.some(([a, b]) => differs(mesh.uvs, a, b, 2)),
                 normalSeam: pairs.some(([a, b]) => differs(mesh.normals, a, b, 3)),

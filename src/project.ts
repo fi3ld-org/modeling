@@ -313,10 +313,7 @@ export function editProject(project: Project, edits: readonly Edit[]): Project {
             case 'finish': {
                 only(step, 'op id value', 'finish edit');
                 const source = reference(step.id, next.textures, 'texture');
-                check(
-                    source.kind !== 'raster' && source.kind !== 'photo',
-                    'a finish needs a procedural palette'
-                );
+                check('colors' in source, 'a finish needs a procedural palette');
                 const { colors, seed, size, strokes } = source;
                 next.textures[step.id] = {
                     kind: 'finish',

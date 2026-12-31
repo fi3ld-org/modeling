@@ -18,6 +18,15 @@ export type TopologyModifier =
     | { kind: 'bridgeBoundaries'; boundaries: [number, number]; offset?: number }
     | { kind: 'splitEdges'; edges: number[]; ratio?: number }
     | {
+          kind: 'bevel';
+          /** Welded edge IDs or all folds of at least 30 degrees. */
+          edges: number[] | 'sharp';
+          /** Local setback on each incident plane. */
+          width: number;
+          segments?: number;
+          smooth?: boolean;
+      }
+    | {
           kind: 'packUV';
           source?: 'box' | 'uv' | 'conformal';
           padding?: number;
@@ -64,6 +73,8 @@ export type TopologyItem =
           faces: number[];
           boundary: number | null;
           length: number;
+          /** Unsigned angle between geometric face normals. Open edges have only one side. */
+          bendDegrees: number | null;
           split: boolean;
           uvSeam: boolean;
           normalSeam: boolean;

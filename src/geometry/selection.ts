@@ -1,7 +1,16 @@
 import { contours, next, previous, topology } from './topology.ts';
+import { dot, normalize } from './math.ts';
+import { triangleNormal } from './shell.ts';
 import { count, fields, list, MAX_TRIANGLES, MAX_VERTICES, requireValue } from './validation.ts';
 import type { Topology } from './topology.ts';
-import type { Mesh, MeshEstimate, MeshSelection, TopologyKind, TopologySelector } from './types.ts';
+import type {
+    Mesh,
+    MeshEstimate,
+    MeshSelection,
+    Point3,
+    TopologyKind,
+    TopologySelector,
+} from './types.ts';
 
 /** First occurrence of each undirected edge in face order. Both corners resolve to the same ID. */
 export type IndexedTopology = Omit<Topology, 'adjacent' | 'border'> & {
@@ -97,6 +106,21 @@ export function edgeFaces(t: IndexedTopology, id: number) {
     const edge = t.edges[id],
         other = t.twin[edge];
     return other < 0 ? [Math.floor(edge / 3)] : [Math.floor(edge / 3), Math.floor(other / 3)];
+}
+
+/** Use the same angle for inspection and selection, independently of
+ * smoothing groups or UV seams. Round sub-millidegree Float32 noise so a
+ * regular dodecagon falls on the same side of the threshold on every edge. */
+export function bendDegrees(t: IndexedTopology, i: number, normals?: Point3[]) {
+    const j = t.twin[i];
+    if (j < 0) return null;
+    function direction(corner: number) {
+        const face = Math.floor(corner / 3);
+        return normals?.[face] ?? normalize(triangleNormal(t.points, t.corners, 3 * face));
+    }
+    const cosine = dot(direction(i), direction(j));
+    const degrees = (Math.acos(Math.max(-1, Math.min(1, cosine))) * 180) / Math.PI;
+    return Math.round(degrees * 10000) / 10000;
 }
 
 export function elementVertices(t: IndexedTopology, kind: TopologyKind, id: number): number[] {

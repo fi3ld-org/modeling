@@ -2,7 +2,7 @@ import { check } from '../checks.ts';
 import type { Channel, Stage } from '../compile.ts';
 import { dot, offset } from '../geometry/math.ts';
 import type { Vec3 } from '../types.ts';
-import { lookAt, vectorAt } from './animation.ts';
+import { before, lookAt, valuesAt } from './animation.ts';
 
 export type CameraSamples = { times: number[]; values: number[]; interpolation: 'STEP' | 'LINEAR' };
 type View = { time: number; direction: Vec3; rotation: number[] };
@@ -13,22 +13,7 @@ const MIN_DISTANCE_SQUARED = 0.00001;
 const CLOSE = Math.cos((0.003 * Math.PI) / 360);
 
 function value(track: Channel | undefined, fallback: Vec3, time: number): Vec3 {
-    if (!track) return fallback;
-    const keys = track.keys;
-    let a = 0,
-        b = keys.length - 1;
-    while (b - a > 1) {
-        const mid = (a + b) >> 1;
-        if (Math.fround(keys[mid][0]) <= time) a = mid;
-        else b = mid;
-    }
-    const start = Math.fround(keys[a][0]),
-        end = Math.fround(keys[b][0]);
-    if (time >= end || time <= start || track.interpolation === 'step') {
-        const key = keys[time >= end ? b : a];
-        return [key[1], key[2], key[3]];
-    }
-    return vectorAt(track, a, (time - start) / (end - start));
+    return track ? (valuesAt(track, time) as Vec3) : fallback;
 }
 
 function product(a: number[], b: number[]) {
@@ -83,14 +68,6 @@ function needsSplit(a: Vec3, left: Vec3, right: Vec3, b: Vec3) {
         if (cone < -1e-12 * length) outside = true;
     }
     return inside && outside;
-}
-
-// A mixed stepped/continuous sampler can only have one glTF interpolation
-// mode. Keep the left pose right up to the last float32 before a cut.
-function before(time: number) {
-    const f = Float32Array.of(time);
-    new Uint32Array(f.buffer)[0]--;
-    return f[0];
 }
 
 export function cameraMotion(stage: Stage) {

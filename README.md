@@ -281,6 +281,57 @@ corrections to two stops in either direction and can also remove intended
 color gradients. `detail` controls broad shading in the height estimate
 independently. `seam` blends opposing borders for a repeating tile.
 
+### Follow the surface across UV cuts
+
+Use a `wrap` texture for a curved or rounded part. This recipe bakes a
+triplanar projection into its final UV atlas. A single tile can feed several
+parts. The object-space sample stays in place as the part moves, bends or
+changes scene. Godot and GLB see ordinary textures.
+
+```js
+import { compileProject, emptyProject } from './src/index.ts'
+
+const p = emptyProject()
+p.meshes.case = {
+    kind: 'box', size: [2, 1.4, 1],
+    modifiers: [
+        { kind: 'bevel', edges: 'sharp', width: 0.09, segments: 4 },
+        { kind: 'packUV', source: 'conformal', padding: 0.008 }
+    ]
+}
+p.textures.oak = {
+    kind: 'finish', size: 128, colors: ['#a14018', '#dfb063'],
+    finish: { kind: 'wood', scale: 2 }
+}
+p.textures.grain = {
+    kind: 'wrap', mesh: 'case', source: 'oak', size: 512,
+    options: { scale: 0.72, sharpness: 4 }
+}
+p.materials.shell = { color: '#ffffff', texture: 'grain', roughness: 0.55 }
+p.scenes.main.nodes.body = { mesh: 'case', material: 'shell' }
+const result = await compileProject(p)
+console.log(result.textures.grain.wrap)
+```
+
+- Start with a seamless, periodic tile. Tune scale in repetitions per local
+  unit, offset in tiles on the three local axes and normal weight sharpness
+  from 1 to 16. A higher sharpness narrows the blend between directions.
+  A nonperiodic photo needs edge balancing before wrapping.
+- Keep material UV scale at 1. A projection belongs to one rest mesh. It
+  resamples color, occlusion, roughness, metallic and optional height,
+  rotating normal vectors into the final triangle frames. Use a fixed UV
+  layout when painting details. Painting the donor reaches every projection.
+  Painting the projection changes just that atlas, including its instances.
+- Inspect `occupied`, `occupancy` and `dilated`. Leave at least one texel
+  on each side for bilinear filtering. Widen it for distance views. Set
+  `dilation` from 0 to 16 texels (default 4). Filtering uses a common
+  average texel density. Extreme stretching and very small islands still
+  need care. Prefer local strokes or decals for legible lettering.
+- Each projection accepts a direct source and a non-overlapping atlas in
+  0..1. Limits are 32,768 triangles per projected mesh, 16 projections per
+  project and the usual shared limit of 2,097,152 texels. ProjectCompiler
+  reuses unchanged maps across camera and pose edits.
+
 ## Paint a texture
 
 Set a material's `texture` to the name of a procedural map. A map with two
@@ -580,7 +631,9 @@ right to change altitude in flight. Keyboard controls use WASD, Space for jump
 or ascent, Shift for descent, E for interaction and R to restart from the entry.
 Every reference stays in the document. Rigid bodies, procedural effects, controller state and transitions
 are evaluated in Godot. A GLB preserves the supported scene and keyed animation
-subset. Use the player to check actual collisions, timing and gameplay.
+subset. Pass `--motion-duration 10 --sample-rate 120` to the scene CLI for
+[ten seconds of supported procedural animation](src/gltf/README.md#timed-motion).
+Use the player to check actual collisions, timing and gameplay.
 
 ### Save and replay a take
 

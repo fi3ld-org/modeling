@@ -22,6 +22,7 @@ import { validateTakes } from './take.ts';
 import { validateFinish } from './pbr/index.ts';
 import { validateRaster } from './pbr/raster/index.ts';
 import { validatePhoto } from './pbr/photoSource.ts';
+import { validateWrapOptions } from './pbr/wrap/index.ts';
 import { validateFabric } from './fabric.ts';
 import { expandGenerators, type GeneratorPass } from './generators.ts';
 import type {
@@ -72,11 +73,15 @@ function material(m: Material, p: Project) {
         coatRoughness: [0, 1],
     });
     const map = m.texture === undefined ? undefined : reference(m.texture, p.textures, 'texture');
-    const physical = map?.kind === 'finish' || map?.kind === 'raster' || map?.kind === 'photo';
+    const donor = map?.kind === 'wrap' ? p.textures[map.source] : map;
+    const physical =
+        donor?.kind === 'finish' || donor?.kind === 'raster' || donor?.kind === 'photo';
+    if (map?.kind === 'wrap')
+        check((m.uvScale ?? 1) === 1, 'scale a projection in its wrap options');
     if (m.normalScale !== undefined || m.heightScale !== undefined)
         check(physical, 'normal or height needs a finish or raster or photo');
-    if (m.heightScale !== undefined && map?.kind === 'raster')
-        check(map.height, 'missing raster height');
+    if (m.heightScale !== undefined && donor?.kind === 'raster')
+        check(donor.height, 'missing raster height');
     if (m.coatRoughness !== undefined) check(m.coat !== undefined, 'coat roughness needs a coat');
     if (m.coat !== undefined || physical)
         check(!m.unlit && !m.water, 'physical materials require a lit solid surface');
@@ -189,7 +194,12 @@ function part(n: Part, p: Project) {
     transform(n);
     options(n, { hidden: 'boolean' });
     if (n.mesh !== undefined) reference(n.mesh, p.meshes, 'mesh');
-    if (n.material !== undefined) reference(n.material, p.materials, 'material');
+    if (n.material !== undefined) {
+        const mat = reference(n.material, p.materials, 'material');
+        const map = mat.texture === undefined ? undefined : p.textures[mat.texture];
+        if (map?.kind === 'wrap')
+            check(map.mesh === n.mesh, 'project material onto the selected mesh');
+    }
     if (n.model !== undefined) reference(n.model, p.models, 'model');
     if (n.morph !== undefined) validateMorph(n, p);
     if (n.fabric !== undefined) validateFabric(n, p);
@@ -507,7 +517,8 @@ export function checkedCompilation(input: unknown, pass?: GeneratorPass): Projec
             check(pairs <= 8_000_000, 'skin envelope budget');
         }
     }
-    let texels = 0;
+    let texels = 0,
+        wraps = 0;
     let ink = 0;
     for (const name of dictionary(p.textures, 64, 'textures')) {
         const t = p.textures[name];
@@ -515,6 +526,14 @@ export function checkedCompilation(input: unknown, pass?: GeneratorPass): Projec
             validateRaster(without(t, 'kind', 'strokes'));
         } else if (t?.kind === 'photo') {
             validatePhoto(without(t, 'kind', 'strokes'));
+        } else if (t?.kind === 'wrap') {
+            only(t, 'kind mesh source options size strokes', 'wrap texture');
+            reference(t.mesh, p.meshes, 'wrap mesh');
+            const donor = reference(t.source, p.textures, 'wrap source');
+            check(donor && donor.kind !== 'wrap', 'a projection needs a direct texture');
+            checkTextureSize(t.size);
+            if ('options' in t) validateWrapOptions(t.options);
+            check(++wraps <= 16, 'texture projection count');
         } else {
             if (t?.kind === 'finish') {
                 only(t, 'kind colors seed size strokes finish', 'finish texture');

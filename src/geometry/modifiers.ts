@@ -1,5 +1,6 @@
 import { bridgeBoundaries, fillBoundary } from './boundary.ts';
 import { estimateAtlas, packUV } from './atlas.ts';
+import { bevel } from './bevel.ts';
 import { deleteFaces, splitEdges, transformSelection } from './edit.ts';
 import { estimateEdit } from './editPlan.ts';
 import { bounds } from './math.ts';
@@ -219,6 +220,8 @@ function displace(out: Surface, amplitude: number, frequency: number, seed = 0) 
 }
 
 export function applyModifier(out: Surface, modifier: Modifier, recipe: Geometry): void {
+    if (out.normalHints && modifier.kind !== 'projectUV' && modifier.kind !== 'packUV')
+        delete out.normalHints;
     switch (modifier.kind) {
         case 'multires':
             multires(out, modifier);
@@ -243,6 +246,8 @@ export function applyModifier(out: Surface, modifier: Modifier, recipe: Geometry
             return bridgeBoundaries(out, modifier.boundaries, modifier.offset);
         case 'splitEdges':
             return splitEdges(out, modifier.edges, modifier.ratio);
+        case 'bevel':
+            return bevel(out, modifier);
         case 'projectUV':
             return projectUV(out, modifier);
         case 'packUV':

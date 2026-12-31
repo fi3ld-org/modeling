@@ -3,7 +3,8 @@ import { parseProject } from './project.ts';
 import { GeneratorCache, type GeneratorPass } from './generators.ts';
 import { buildMesh, type Mesh } from './geometry/index.ts';
 import { booleanMesh, type SolidEngine } from './solid.ts';
-import { randomSource, texturePixels } from './texture.ts';
+import { randomSource, type PixelMaps } from './texture.ts';
+import { compileTextures, type TextureCache } from './projectTextures.ts';
 import type { Clip, Model, Part, Project, Repeat, Scene, Track, Transform, Vec3 } from './types.ts';
 import { MAX_EXTRA_TRIANGLES, MAX_SHAPE_VERTICES, checkedCompilation } from './validate.ts';
 import { generateLevels, type MeshLevel, type SkippedLevel } from './levels.ts';
@@ -30,7 +31,7 @@ export type CompiledMesh = Mesh & {
 export type CompiledProject = {
     meshes: Record<string, CompiledMesh>;
     materials: Project['materials'];
-    textures: Record<string, ReturnType<typeof texturePixels>>;
+    textures: Record<string, PixelMaps>;
     scenes: Record<string, Stage>;
     takes?: Project['takes'];
     entry: string;
@@ -165,7 +166,7 @@ export class ProjectCompiler {
     #generators = new GeneratorCache();
     private meshes = new Map<string, GeometryResource>();
     private skinLinks?: SkinLinkCache;
-    private textures = new Map<string, Resource<ReturnType<typeof texturePixels>>>();
+    private textures: TextureCache = new Map();
     private shapePairs?: ShapePairs;
     private tangentCache?: TangentCache;
     private layoutInputs?: string;
@@ -175,10 +176,8 @@ export class ProjectCompiler {
         const pass: GeneratorPass = { previous: this.#generators, next: new GeneratorCache() };
         const p = snapshot(input, pass);
         const meshes: CompiledProject['meshes'] = {},
-            textures: CompiledProject['textures'] = {},
             scenes: CompiledProject['scenes'] = {};
-        const next = new Map<string, GeometryResource>(),
-            maps = new Map<string, Resource<ReturnType<typeof texturePixels>>>();
+        const next = new Map<string, GeometryResource>();
         let total = 0,
             pairs = 0,
             extra = 0;
@@ -234,13 +233,12 @@ export class ProjectCompiler {
             }
         const skinLinks = compileSkinLinks(p.skins, meshes, this.skinLinks, options.signal);
         const shapePairs = validateShapeTopology(p, meshes, this.shapePairs);
-        for (const [name, recipe] of Object.entries(p.textures)) {
-            const key = JSON.stringify(recipe),
-                old = this.textures.get(name);
-            const value = old?.key === key ? old.value : texturePixels(recipe);
-            textures[name] = value;
-            maps.set(name, { key, value });
-        }
+        const { textures, maps } = await compileTextures(
+            p.textures,
+            next,
+            this.textures,
+            options.signal
+        );
         // All local inputs are validated above. Expansion reads the models,
         // animation tracks and mesh counts, but never a material or a camera.
         // Hold one generation, and never cache a failed or aborted compilation.

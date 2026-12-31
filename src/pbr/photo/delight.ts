@@ -10,7 +10,8 @@ for (let i = 0, k = 0; i < bucket.length; i++) {
     bucket[i] = k;
 }
 
-function srgb(value: number) {
+/** Round a linear channel in [0,1] to an sRGB byte. */
+export function srgb(value: number) {
     const i = bucket[Math.floor(4096 * value)];
     return value >= next[i] ? i + 1 : i;
 }

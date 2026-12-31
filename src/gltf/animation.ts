@@ -63,6 +63,34 @@ function writeCurve(
     }
 }
 
+/** Locate a source key on the float32 clock, including delayed starts and
+ * held tails. Round after shifting to this instance of a repeating clip. */
+export function valuesAt(track: Channel, time: number, base = 0): number[] {
+    const { keys } = track;
+    let a = 0,
+        b = keys.length - 1;
+    while (b - a > 1) {
+        const mid = (a + b) >> 1;
+        if (Math.fround(base + keys[mid][0]) <= time) a = mid;
+        else b = mid;
+    }
+    const start = Math.fround(base + keys[a][0]),
+        end = Math.fround(base + keys[b][0]);
+    if (time >= end) return keys[b].slice(1);
+    if (time <= start || track.interpolation === 'step') return keys[a].slice(1);
+    const out: number[] = [];
+    writeCurve(track, a, (time - start) / (end - start), out, keys[a].length - 1);
+    return out;
+}
+
+// A mixed stepped/continuous sampler can only have one glTF interpolation
+// mode. Keep the left pose right up to the last float32 before a cut.
+export function before(time: number) {
+    const f = Float32Array.of(time);
+    new Uint32Array(f.buffer)[0]--;
+    return f[0];
+}
+
 /** glTF interpolates rotations on the shortest arc. Sample within a span so full turns survive. */
 function rotationSamples(track: Channel) {
     const times: number[] = [],

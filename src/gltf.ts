@@ -6,6 +6,7 @@ import { bounds } from './geometry/math.ts';
 import { Binary, VERTEX, INDEX, png, present } from './gltf/binary.ts';
 import { animation, quaternion, lookAt } from './gltf/animation.ts';
 import { cameraMotion } from './gltf/camera.ts';
+import { bakeMotion } from './gltf/motion.ts';
 import { skinAttributes, skinBindings } from './gltf/skin.ts';
 import { shapeTargets, type ShapeNode } from './gltf/shapes.ts';
 
@@ -75,18 +76,23 @@ type Node = {
 
 /**
  * Export the visible nodes of one compiled stage, sharing mesh buffers across materials.
- * Includes one pass of keyed transforms, camera motion and shape weights. Game rules,
- * physics, shader motion, environment effects, procedural oscillation and live camera
- * tracking stay in the editable project.
+ * By default, includes one pass of keyed transforms, camera motion and shape weights.
  * Set sampleRate (1–240 Hz) to bake curves for importers that change cubic tangents.
+ * Set motionDuration (0.001–240 s) to sample timed motion and looped clips together
+ * from time zero. This mode defaults to 120 Hz and rejects live simulation dependencies.
  */
 export function exportGlb(
     project: CompiledProject,
     scene: string = project.entry,
-    options: { sampleRate?: number } = {}
+    options: { sampleRate?: number; motionDuration?: number } = {}
 ): Uint8Array {
-    only(options, 'sampleRate', 'glTF options');
-    const { sampleRate } = options;
+    only(options, 'sampleRate motionDuration', 'glTF options');
+    const { sampleRate, motionDuration } = options;
+    if (motionDuration !== undefined)
+        check(
+            Number.isFinite(motionDuration) && motionDuration >= 0.001 && motionDuration <= 240,
+            'glTF motionDuration'
+        );
     if (sampleRate !== undefined)
         check(
             Number.isInteger(sampleRate) && sampleRate >= 1 && sampleRate <= 240,
@@ -246,7 +252,11 @@ export function exportGlb(
               type: 'perspective',
               perspective: { yfov: ((camera.fov ?? 55) * Math.PI) / 180, znear: 0.07, zfar: 4500 },
           };
-    const view = cameraMotion(stage);
+    const timeline =
+        motionDuration === undefined
+            ? stage
+            : bakeMotion(stage, ids, project.materials, motionDuration, sampleRate ?? 120);
+    const view = cameraMotion(timeline);
     ids.set('camera', nodes.length);
     roots.push(
         nodes.push({
@@ -282,6 +292,6 @@ export function exportGlb(
         cameras: [projection],
         extensionsUsed: [...used],
         extensions: { KHR_lights_punctual: { lights } },
-        animations: animation(stage, ids, shapeNodes, bin, view.samples, sampleRate),
+        animations: animation(timeline, ids, shapeNodes, bin, view.samples, sampleRate),
     });
 }

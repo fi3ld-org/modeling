@@ -512,6 +512,30 @@ you want to inspect a later revision.
 Select against the result immediately before each edit. Reinspect after changing connectivity.
 For example, after closing boundary 0 the next opening can become boundary 0 as well.
 
+## Bevel selected edges
+
+Append `{kind:'bevel',edges:'sharp',width:0.03,segments:4}` to a closed
+mesh. This cuts strips into adjacent faces and joins them at corners.
+Width measures the setback along the incident faces in local units.
+One segment gives a flat chamfer. Use up to twelve for a rounder edge.
+Smooth normals default to enabled for more than one segment.
+
+The automatic selection uses bends of at least 30 degrees. Inspect a
+welded edge to see `bendDegrees` (null at a boundary). Pass an array of
+current edge IDs to select specific creases. Use up to 256 edges in one
+operation. Edges must join two faces, with a bend of at least 0.1 degrees.
+Select whole physical edges along straight chains. At a junction of more
+than three creases, select all of them. A three-way corner can support a
+symmetric pair of bevels. Leave room between the cut and nearby surfaces.
+Flat diagonals, incompatible corners, folded rails, width collisions and
+unsupported contacts can fail the edit. Start with a small setback and
+inspect the result at the actual display size. Split complicated parts or
+reduce the selection to stay within the topology and contact test limits.
+
+The output has new vertices and edges. Re-query IDs after each topology
+edit, before assigning skin weights. Pack UVs after beveling for unique
+paint space. See [the textured case](../../README.md#follow-the-surface-across-uv-cuts).
+
 ## UV projection
 
 `projectUV` writes texture coordinates for the whole mesh or a list of `faces`. Each projection

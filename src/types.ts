@@ -12,6 +12,7 @@ import type { PackPaint } from './packPaint.ts';
 import type { Finish } from './pbr/index.ts';
 import type { Raster } from './pbr/raster/index.ts';
 import type { PhotoSource } from './pbr/photoSource.ts';
+import type { WrapOptions } from './pbr/wrap/index.ts';
 import type { Fabric } from './fabric.ts';
 import type { Generator } from './generators.ts';
 import type { SculptLayerInput } from './geometry/types.ts';
@@ -54,7 +55,9 @@ export type Texture = (
       })
     | ({ kind: 'raster' } & Raster)
     | ({ kind: 'photo' } & PhotoSource)
+    | { kind: 'wrap'; mesh: string; source: string; size: number; options?: WrapOptions }
 ) & { strokes?: Stroke[] };
+export type WrapTexture = Extract<Texture, { kind: 'wrap' }>;
 export type VectorTrack = {
     node: string;
     property: 'position' | 'rotation' | 'scale' | 'target';

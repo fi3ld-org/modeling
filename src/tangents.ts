@@ -22,7 +22,7 @@ function components(project: Project) {
                 const texture = project.materials[material].texture;
                 if (
                     texture &&
-                    ['finish', 'raster', 'photo'].includes(project.textures[texture].kind)
+                    ['finish', 'raster', 'photo', 'wrap'].includes(project.textures[texture].kind)
                 )
                     used.add(mesh);
             }

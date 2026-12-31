@@ -10,9 +10,18 @@ export type UsageQuery = {
 };
 
 type AuthoredUse = {
-    collection: 'materials' | 'meshes' | 'models' | 'scenes' | 'skins';
+    collection: 'materials' | 'meshes' | 'models' | 'scenes' | 'skins' | 'textures';
     id: string;
-    field: 'pieces' | 'texture' | 'mesh' | 'targets' | 'material' | 'model' | 'clips' | 'from';
+    field:
+        | 'pieces'
+        | 'texture'
+        | 'mesh'
+        | 'targets'
+        | 'material'
+        | 'model'
+        | 'clips'
+        | 'from'
+        | 'source';
     node?: string;
     index?: number;
 };
@@ -24,6 +33,7 @@ type Via =
     | 'morphSolid'
     | 'material'
     | 'texture'
+    | 'wrap'
     | 'model'
     | 'clip'
     | 'skin'
@@ -108,6 +118,7 @@ function analyze(p: Project, q: UsageQuery, offset: number, limit: number) {
         check(authored.total <= MAX_OFFSET, 'authored usage budget');
     }
     const indirect = new Set<string>();
+    const projectionMaterials = new Set<string>();
     const linked = new Map<string, 'skin' | 'skinSolid'>();
     const clipNodes = new Set<string>();
     if (q.collection === 'meshes') {
@@ -140,14 +151,29 @@ function analyze(p: Project, q: UsageQuery, offset: number, limit: number) {
                 linked.set(name, 'skin');
             } else if (indirect.has(binding.from)) linked.set(name, 'skinSolid');
         }
+        for (const name of Object.keys(p.textures).sort()) {
+            const t = p.textures[name];
+            if (t.kind === 'wrap' && t.mesh === q.id)
+                record({ collection: 'textures', id: name, field: 'mesh' });
+        }
     } else if (q.collection === 'textures') {
+        const projections = new Set<string>();
+        for (const name of Object.keys(p.textures).sort()) {
+            const t = p.textures[name];
+            if (t.kind === 'wrap' && t.source === q.id) {
+                record({ collection: 'textures', id: name, field: 'source' });
+                projections.add(name);
+            }
+        }
         const names = Object.keys(p.materials);
         check(names.length <= 256, 'usage material count');
-        for (const name of names.sort())
-            if (p.materials[name].texture === q.id) {
+        for (const name of names.sort()) {
+            const texture = p.materials[name].texture;
+            if (texture === q.id) {
                 record({ collection: 'materials', id: name, field: 'texture' });
                 indirect.add(name);
-            }
+            } else if (texture && projections.has(texture)) projectionMaterials.add(name);
+        }
     } else if (q.collection === 'clips') {
         check(p.clips[q.id].tracks.length <= 256, 'usage track count');
         for (const t of p.clips[q.id].tracks) clipNodes.add(t.node);
@@ -206,9 +232,9 @@ function analyze(p: Project, q: UsageQuery, offset: number, limit: number) {
             } else if (
                 q.collection === 'textures' &&
                 part.material &&
-                indirect.has(part.material)
+                (indirect.has(part.material) || projectionMaterials.has(part.material))
             ) {
-                via.push('texture');
+                via.push(projectionMaterials.has(part.material) ? 'wrap' : 'texture');
             } else if (clip && clipNodes.has(node)) via.push('clip');
             const concealed = !camera && hidden(node);
             if (via.length || part.model)

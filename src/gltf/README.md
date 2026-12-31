@@ -32,15 +32,66 @@ const bytes = exportGlb(compiled, 'main');
 - The camera exports its initial pose and keyed position and target motion. Field of view
   stays fixed. Orthographic cameras use square framing. Sun and point lights use
   `KHR_lights_punctual`. Lighting can differ between viewers.
-- The single optional animation plays one pass of the visible nodes' keyed transforms and shape weights. Position
+- By default, the single optional animation plays one pass of the visible nodes' keyed transforms and shape weights. Position
   and scale use stepped, linear or cubic Hermite interpolation with tangents in units per second.
   Part rotation uses quaternions sampled from the YXZ Euler curves. Sampling is bounded at 16
   segments per interval. Add intermediate source keys for very fast turns. Repeated models
-  reuse animation samplers. Looping and independent clock rates belong to the player.
+  reuse animation samplers. Use a timed export to include looping and independent clock rates.
+
+## Timed motion
+
+Set `motionDuration` to bake a finite shot from time zero. This also works for a scene
+animated entirely by procedural motion, without any keyed clips. Choose 0.001–240 seconds
+and optionally set the sampling rate in integer Hz from 1 to 240. The default here is 120 Hz.
+
+```js
+const shot = exportGlb(compiled, 'main', { motionDuration: 19.8, sampleRate: 120 });
+```
+
+```sh
+node scripts/scene.mjs input.simulation --scene main --glb shot.glb --motion-duration 19.8 --sample-rate 120
+```
+
+The exporter evaluates each clip on its own clock. Keys before and after the animated
+range hold the first and last values. A looping clip restarts at each multiple of its
+duration, including the final instant if it coincides with a restart. Cameras and morph
+weights share the shot clock. The resulting GLB plays once. Choose playback repetition
+in the destination viewer.
+
+Local position, scale and YXZ rotation combine the authored track (or the rest pose)
+with all time-driven `sin`, `pulse` and `spin` contributions on that property. Delay,
+the inherited repeat index and phase follow the player. A scale with motion is clamped
+to at least 0.001 on each axis. Identical repeated instances share curves. A different
+rest transform, phase or source track can require another sampler.
+
+The exporter preserves original keys inside the shot and adds samples for curves,
+delays, loop boundaries and fast movement. Pure stepped channels use STEP. Continuous
+channels use LINEAR and rotations use shortest-arc quaternion interpolation. A jump on
+a continuous channel holds the left pose through the previous float32 instant.
+Editors that round times to whole frames may move cuts or merge nearby keys.
+
+The sampling rate is a starting grid. Oscillations receive at least 16 samples per
+period. The exporter subdivides continuous turns above 45 degrees of combined Euler
+travel and probes midpoints for orientation error above 0.005 degrees. The midpoint
+threshold for position, scale or weights is 0.0001 plus one part per million of the
+component magnitude. These checks guide sampling. They do not guarantee a maximum
+error at every instant. Inspect extreme speeds and changes close to an Euler pole
+in the destination editor.
+
+The timed mode reserves up to 4 MiB of float32 samples across unique curves, counting
+times, values and camera target samples. Camera orientation has its own budget below.
+Split the shot or lower the rate if the grid exceeds the budget. The exporter also
+rejects unresolvable time collisions or turns and limits subdivision to 32 levels.
+Keep the editable project for retiming and changing the procedural controls.
+
+Timed export rejects game controllers, cues, follow or smoothed cameras, and visible
+parts using input drivers, aiming, inverse kinematics, dynamic or moving bodies, fabric
+or water shaders. Static collision shapes do not export. Hidden subtrees are omitted,
+including their motion. Bone and shape channels retain the normal GLB binding rules.
 
 ## Importers that recalculate tangents
 
-The default keeps authored curves as compact glTF `CUBICSPLINE` samplers. An editor that
+Without `motionDuration`, the default keeps authored curves as compact glTF `CUBICSPLINE` samplers. An editor that
 recalculates Bézier handles on import can move a shot between the original keys. If this
 happens, choose an integer `sampleRate` from 1 to 240 Hz. For a 24 fps scene, 120 Hz
 gives five samples per frame.
@@ -83,7 +134,7 @@ eye and target approach within the player's hold threshold (squared distance bel
 0.00001), if subdivision exceeds 64 levels, or if rotation needs more than 32,768 keys
 (640 KiB for times and quaternions). Split an overly complex shot into scenes.
 
-Each track plays once and holds its final pose, even for a looping clip. The last key
+Without timed export, each track plays once and holds its final pose, even for a looping clip. The last key
 is the end of the pass, before any reset. Follow and chase offsets export in their authored
 coordinates. Runtime tracking, smoothing, interactive orbit and cue timing remain in
 the player. Retain the source for those behaviors and for the editable target curves.
@@ -125,6 +176,7 @@ The file embeds no scripts, file paths or external references.
 
 Run the [binary and animation tests](../../tests/gltf.test.mjs),
 [sampled export tests](../../tests/gltf-sampled.test.mjs),
+[timed motion tests](../../tests/gltf-motion.test.mjs),
 [camera tests](../../tests/gltf-camera.test.mjs),
 [skin tests](../../tests/gltf-skin.test.mjs) and [shape tests](../../tests/gltf-shapes.test.mjs)
 with `node --test tests/gltf*.test.mjs`
@@ -133,6 +185,8 @@ inspect chunk alignment, index widths, winding, sampler reuse, materials and CRC
 The skin and shape tests reconstruct vertices from the binary at rest and in the first pose.
 The camera tests decode the exported samplers and compare the resulting eye and complete
 orientation basis with an independent evaluation of the player curves.
+Set `GODOT` to the Godot executable to compare the timed GLB's world transforms
+against the headless player's poses at sampled and intermediate times.
 
 For an independent check, run the [Khronos glTF Validator](https://github.com/KhronosGroup/glTF-Validator)
 on a generated file. The optional validator package can also consume bytes in memory, without

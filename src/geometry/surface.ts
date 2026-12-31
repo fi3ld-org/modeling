@@ -6,6 +6,8 @@ import type { Mesh, Point3 } from './types.ts';
 export type Surface = Omit<Mesh, 'normals'> & {
     seams: Map<number, number>;
     analytic?: (p: Point3, vertex: number) => Point3;
+    /** Exact tangent normals for only part of an otherwise faceted surface. */
+    normalHints?: Map<number, Point3>;
 };
 
 export function surface(): Surface {
@@ -86,8 +88,9 @@ export function normals(out: Surface, seams = out.seams): number[] {
     }
     for (let i = 0; i < result.length; i += 3) {
         if (seams.has(i / 3)) continue;
-        if (out.analytic) {
-            const n = normalize(out.analytic(position(positions, i / 3), i / 3));
+        const hint = seams === out.seams ? out.normalHints?.get(i / 3) : undefined;
+        if (out.analytic || hint) {
+            const n = normalize(hint ?? out.analytic!(position(positions, i / 3), i / 3));
             for (let k = 0; k < 3; k++) result[i + k] = n[k];
             continue;
         }

@@ -1,4 +1,5 @@
 import { MAX_BRIDGE, MAX_FILL } from './boundary.ts';
+import { estimateBevel } from './bevel.ts';
 import { estimateRegion } from './region.ts';
 import { checkIds, checkSelection } from './selection.ts';
 import { estimateProjection } from './uv.ts';
@@ -71,6 +72,10 @@ export function estimateEdit(size: MeshEstimate, boundary: number, m: TopologyMo
             break;
         case 'projectUV':
             size = estimateProjection(size, m);
+            break;
+        case 'bevel':
+            size = estimateBevel(size, m);
+            boundary = 0;
             break;
         default:
             throw new RangeError('Unknown modifier kind');

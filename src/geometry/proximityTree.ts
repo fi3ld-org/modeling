@@ -22,8 +22,6 @@ export function tree(mesh: Mesh) {
     const indices = Uint32Array.from(mesh.indices);
     const normals = Float64Array.from(mesh.normals);
     const faces: Triangle[] = [];
-    const order = new Uint32Array(triangles);
-    const centers = new Float64Array(3 * triangles);
     for (let i = 0; i < triangles; i++) {
         const a = points[indices[3 * i]],
             b = points[indices[3 * i + 1]],
@@ -31,6 +29,17 @@ export function tree(mesh: Mesh) {
         const n = cross(offset(b, a, -1), offset(c, a, -1));
         requireValue(dot(n, n) > 0, 'Degenerate surface triangle ' + i);
         faces.push([a, b, c]);
+    }
+    return { ...triangleTree(faces), faces, indices, normals };
+}
+
+/** Reuse the same bounded partition for an already-welded surface. */
+export function triangleTree(faces: Triangle[]) {
+    const triangles = faces.length;
+    const order = new Uint32Array(triangles);
+    const centers = new Float64Array(3 * triangles);
+    for (let i = 0; i < triangles; i++) {
+        const [a, b, c] = faces[i];
         order[i] = i;
         // Only relative positions matter for partitioning.
         for (let k = 0; k < 3; k++) centers[3 * i + k] = a[k] + b[k] + c[k];
@@ -70,7 +79,7 @@ export function tree(mesh: Mesh) {
         node.children = [partition(start, cut), partition(cut, end)];
         return node;
     }
-    return { root: partition(0, triangles), faces, order, indices, normals };
+    return { root: partition(0, triangles), order };
 }
 
 export type Tree = ReturnType<typeof tree>;

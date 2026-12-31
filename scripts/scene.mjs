@@ -13,6 +13,8 @@ const { values, positionals } = parseArgs({
         play: { type: 'boolean' },
         file: { type: 'string' },
         glb: { type: 'string' },
+        'sample-rate': { type: 'string' },
+        'motion-duration': { type: 'string' },
         scene: { type: 'string' },
         take: { type: 'string' },
         trace: { type: 'boolean' },
@@ -29,11 +31,18 @@ if (values.help || positionals.length !== 1) {
     );
     console.log('Examples', labs.join(', '));
     console.log(
+        'GLB only: [--sample-rate 1..240] [--motion-duration 0.001..240] Bake timed motion and looping clips from zero for this many seconds (default 120 Hz).'
+    );
+    console.log(
         'node scripts/scene.mjs <input.simulation> --trace --take id [--every ticks] [--track part/path]'
     );
     process.exit(values.help ? 0 : 1);
 }
 const input = positionals[0];
+const rate = values['sample-rate'],
+    duration = values['motion-duration'];
+if ((rate !== undefined || duration !== undefined) && !values.glb)
+    throw new Error('--sample-rate and --motion-duration require --glb');
 if (!values.trace && (values.every !== undefined || values.track !== undefined))
     throw new Error('--every and --track require --trace');
 if (
@@ -86,7 +95,13 @@ function run() {
         console.log(JSON.stringify(inspectMesh(project.meshes[values.mesh])));
     }
     if (values.file) writeFileSync(values.file, JSON.stringify(source), { flag: 'wx' });
-    if (values.glb) writeFileSync(values.glb, exportGlb(project, scene), { flag: 'wx' });
+    if (values.glb) {
+        const bytes = exportGlb(project, scene, {
+            sampleRate: rate === undefined ? undefined : Number(rate),
+            motionDuration: duration === undefined ? undefined : Number(duration),
+        });
+        writeFileSync(values.glb, bytes, { flag: 'wx' });
+    }
     if (values.play) {
         const dir = mkdtempSync(join(tmpdir(), 'modeling-player-'));
         try {
