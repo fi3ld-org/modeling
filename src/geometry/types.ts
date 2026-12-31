@@ -17,6 +17,7 @@ export type TopologyModifier =
     | { kind: 'fillBoundary'; boundary: number }
     | { kind: 'bridgeBoundaries'; boundaries: [number, number]; offset?: number }
     | { kind: 'splitEdges'; edges: number[]; ratio?: number }
+    | { kind: 'packUV'; source?: 'box' | 'uv'; padding?: number; rotate?: boolean }
     | {
           kind: 'projectUV';
           projection: 'planar' | 'box' | 'cylindrical' | 'spherical';
@@ -190,12 +191,30 @@ type Shape =
 
 export type Geometry = Shape & { modifiers?: Modifier[] };
 
+/** Final UV islands. Only the coordinates, indices and shading data go to the renderer. */
+export type UVAtlas = {
+    source: 'box' | 'uv';
+    padding: number;
+    scale: number;
+    coverage: number;
+    islandByFace: Uint16Array;
+    islands: {
+        firstTriangle: number;
+        triangles: number;
+        min: Point2;
+        max: Point2;
+        origin: Point2;
+        rotated: boolean;
+    }[];
+};
+
 /** Indexed triangles, right-handed, Y up. Textured seams can have duplicate vertices. */
 export type Mesh = {
     positions: number[];
     indices: number[];
     normals: number[];
     uvs: number[];
+    atlas?: UVAtlas;
 };
 
 /** Nearest hit in local coordinates. Triangle IDs and barycentric weights follow index order. */

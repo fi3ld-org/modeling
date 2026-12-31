@@ -10,6 +10,15 @@ import type { Bounds, MeshEstimate, Point2, Point3, TopologyModifier } from './t
 type Projection = Extract<TopologyModifier, { kind: 'projectUV' }>;
 const MAX_SPLITS = 8192;
 
+export function estimateUVCuts(size: MeshEstimate, copies = MAX_SPLITS) {
+    const max = Math.min(
+        MAX_VERTICES,
+        size.vertices + copies,
+        Math.max(size.vertices, 3 * size.triangles)
+    );
+    return measure(max, size.triangles);
+}
+
 export function estimateProjection(size: MeshEstimate, m: Projection) {
     fields(m, 'kind projection axis faces offset scale rotation');
     requireValue(
@@ -25,12 +34,7 @@ export function estimateProjection(size: MeshEstimate, m: Projection) {
     }
     if (m.rotation !== undefined) finite(m.rotation, -16 * Math.PI, 16 * Math.PI);
     const copies = m.faces ? 3 * m.faces.length : m.projection === 'planar' ? 0 : MAX_SPLITS;
-    const max = Math.min(
-        MAX_VERTICES,
-        size.vertices + copies,
-        Math.max(size.vertices, 3 * size.triangles)
-    );
-    return measure(max, size.triangles);
+    return estimateUVCuts(size, copies);
 }
 
 function unit(p: Point3, box: Bounds, axis: number) {
@@ -71,28 +75,16 @@ function radial(points: Point3[], box: Bounds, axis: number, sphere: boolean): P
     return values;
 }
 
-/** Preserve the first render slot for each point and append UV cuts only when required. */
-export function projectUV(mesh: Surface, m: Projection) {
-    const t = topology(mesh);
-    const box = bounds(mesh.positions.map(Math.fround));
-    const axis = 'xyz'.indexOf(m.axis ?? 'y');
-    const { scale = [1, 1], offset = [0, 0], rotation = 0 } = m;
-    const cos = Math.cos(rotation),
-        sin = Math.sin(rotation);
-    const used = new Uint8Array(t.ids.length);
+/** Preserve every original render slot and append UV cuts only when required. */
+export function uvWriter(mesh: Surface, selected?: ReadonlySet<number>) {
+    const used = new Uint8Array(mesh.positions.length / 3);
     const cuts = new Map<string, number>();
-    const selected = m.faces ? new Set(m.faces) : null;
-    if (m.faces) checkIds(m.faces, t.corners.length / 3);
     if (selected) {
         for (let i = 0; i < mesh.indices.length; i++)
             if (!selected.has(Math.floor(i / 3))) used[mesh.indices[i]] = 1;
     }
 
-    function assign(i: number, uv: Point2) {
-        const x = (uv[0] - 0.5) * scale[0],
-            y = (uv[1] - 0.5) * scale[1];
-        const u = finite(x * cos - y * sin + 0.5 + offset[0]),
-            v = finite(x * sin + y * cos + 0.5 + offset[1]);
+    return function assign(i: number, u: number, v: number) {
         const id = mesh.indices[i];
         if (!used[id]) {
             used[id] = 1;
@@ -113,7 +105,19 @@ export function projectUV(mesh: Surface, m: Projection) {
             cuts.set(key, copy);
         }
         mesh.indices[i] = copy;
-    }
+    };
+}
+
+export function projectUV(mesh: Surface, m: Projection) {
+    const t = topology(mesh);
+    const box = bounds(mesh.positions.map(Math.fround));
+    const axis = 'xyz'.indexOf(m.axis ?? 'y');
+    const { scale = [1, 1], offset = [0, 0], rotation = 0 } = m;
+    const cos = Math.cos(rotation),
+        sin = Math.sin(rotation);
+    const selected = m.faces ? new Set(m.faces) : undefined;
+    if (m.faces) checkIds(m.faces, t.corners.length / 3);
+    const assign = uvWriter(mesh, selected);
     for (let i = 0; i < t.corners.length; i += 3) {
         if (selected && !selected.has(i / 3)) continue;
         const points = [
@@ -130,6 +134,14 @@ export function projectUV(mesh: Surface, m: Projection) {
         } else if (m.projection === 'planar')
             values = points.map((p) => planar(p, box, axis, false));
         else values = radial(points, box, axis, m.projection === 'spherical');
-        for (let k = 0; k < 3; k++) assign(i + k, values[k]);
+        for (let k = 0; k < 3; k++) {
+            const x = (values[k][0] - 0.5) * scale[0],
+                y = (values[k][1] - 0.5) * scale[1];
+            assign(
+                i + k,
+                finite(x * cos - y * sin + 0.5 + offset[0]),
+                finite(x * sin + y * cos + 0.5 + offset[1])
+            );
+        }
     }
 }

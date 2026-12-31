@@ -425,6 +425,54 @@ Apply an optional signed two-component `scale`, a `rotation` in radians around t
 at (0.5, 0.5), then a two-component `offset`. Charts can overlap. A projection can append up to
 8,192 render copies within the mesh budget.
 
+### Pack a texture atlas
+
+When a mark should appear on only one face of a solid, use `packUV` as the
+last modifier. It applies to the whole mesh. It preserves face order,
+positions, sharp edges, smooth normals and the welded points. It can add up to
+8,192 render copies for cuts. Removing the modifier restores the previous UVs.
+
+```ts
+const die = buildMesh({
+    kind: 'box', size: [1, 1, 1],
+    modifiers: [{kind: 'packUV', padding: 2 / 512}]
+})
+const chart = islandAtTriangle(die, 3)
+```
+
+The default `source: 'box'` projects each triangle along its strongest normal
+component. For +X, +Y and +Z the coordinate pairs in local units are (−Z,Y),
+(X,−Z) and (X,Y). Negative faces reverse the first coordinate.
+`source: 'uv'` keeps the authored coordinates within each island. It requires
+nonzero UV area on every triangle. Use box projection when some triangles
+flatten to a line or point. Both choices join neighbors with a matching
+orientation and endpoints. Incompatible projections, seams and overlapping
+interiors start additional islands. Two disjoint regions can still share an
+edge or a point in the source.
+
+The layout packs bounding rectangles at one scale, with optional quarter turns
+enabled by default. Set `rotate: false` to fix their orientation. `padding`
+reserves a margin on each side in normalized UV units, from 1/16384 to 1/8.
+The default 1/256 reserves two texels per side on a 512 × 512 texture. Each
+gap between island boxes includes both margins. Verify the result at the
+intended viewing distances when mipmapping and filtering matter.
+
+`mesh.atlas.coverage` is the sum of the packed triangle areas in the unit
+square. `islandAtTriangle` returns the island ID, triangle count, first face,
+source, scale and two matrix rows. Multiply each row by [u, v, 1] to move a
+source point into this island. Use the same scale for a brush radius. The
+atlas belongs to this evaluation. Geometry edits may change the layout.
+The runtime and GLB receive only the resulting attributes.
+
+Single rectangular grids support the full mesh budget for an unmodified plane
+or for the authored UVs of an unmodified torus or NURBS patch. The general
+search supports up to 32,768 triangles and 512 islands. It rejects
+overlaps, inversions and lost gaps at Float32 precision. Layout uses bounded
+search and can reject a crowded atlas. Reduce padding or simplify the input.
+An exceptionally dense fan can exhaust the intersection budget even when
+the surface is valid. For morph targets, check that the cuts preserve the same
+render indices on every pose.
+
 ## Sculpting a surface
 
 Use the local hit point as a brush `center`. Each brush needs a positive `radius`, and the

@@ -1,4 +1,5 @@
 import { bridgeBoundaries, fillBoundary } from './boundary.ts';
+import { estimateAtlas, packUV } from './atlas.ts';
 import { deleteFaces, splitEdges, transformSelection } from './edit.ts';
 import { estimateEdit } from './editPlan.ts';
 import { bounds } from './math.ts';
@@ -72,9 +73,15 @@ export function estimateModifiers(
     let renderEdges =
         topology?.renderEdges ?? (charts ? size.vertices + size.triangles - charts : undefined);
     let work = 0;
-    for (const modifier of modifiers) {
+    for (const [index, modifier] of modifiers.entries()) {
         requireValue(modifier && typeof modifier === 'object', 'Expected a modifier');
         switch (modifier.kind) {
+            case 'packUV':
+                requireValue(
+                    index === modifiers.length - 1,
+                    'Place packUV last so later edits cannot invalidate the atlas'
+                );
+                return estimateAtlas(size, modifier, recipe);
             case 'loop':
             case 'subdivide':
                 fields(modifier, 'kind levels');
@@ -187,7 +194,7 @@ function displace(out: Surface, amplitude: number, frequency: number, seed = 0) 
     }
 }
 
-export function applyModifier(out: Surface, modifier: Modifier): void {
+export function applyModifier(out: Surface, modifier: Modifier, recipe: Geometry): void {
     switch (modifier.kind) {
         case 'transformSelection':
             return transformSelection(out, modifier);
@@ -209,6 +216,8 @@ export function applyModifier(out: Surface, modifier: Modifier): void {
             return splitEdges(out, modifier.edges, modifier.ratio);
         case 'projectUV':
             return projectUV(out, modifier);
+        case 'packUV':
+            return packUV(out, modifier, recipe);
     }
     const { positions: p, indices } = out;
     if (modifier.kind === 'subdivide' || modifier.kind === 'loop') {

@@ -11,7 +11,7 @@ import {
     vector,
 } from './checks.ts';
 import { estimateMesh } from './geometry/index.ts';
-import { INK_BUDGET, validateInk } from './ink.ts';
+import { INK_BUDGET, validateInk, checkTextureSize } from './ink.ts';
 import { validateLevels } from './levels.ts';
 import { validateRig } from './rig.ts';
 import { validateMorph, validateWeightTrack } from './shapes.ts';
@@ -460,7 +460,7 @@ export function validateProject(input: unknown): asserts input is Project {
         check(Array.isArray(t.colors) && t.colors.length === 2, 'palette');
         t.colors.forEach(color);
         options(t, { seed: 'integer', frequency: [0.01, 64], size: 'integer' });
-        check([32, 64, 128, 256, 512].includes(t.size ?? 128), 'texture size');
+        checkTextureSize(t.size ?? 128);
         texels += (t.size ?? 128) ** 2;
         check(texels <= 2097152, 'texture budget');
         if (t.strokes !== undefined) {

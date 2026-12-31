@@ -105,5 +105,11 @@ export function finish(out: Surface): Mesh {
     const { positions, indices, uvs } = out;
     checkPositions(positions);
     for (let i = 0; i < positions.length; i++) positions[i] = Math.fround(positions[i]);
-    return { positions, indices, normals: normals(out), uvs };
+    return {
+        positions,
+        indices,
+        normals: normals(out),
+        uvs,
+        ...(out.atlas && { atlas: out.atlas }),
+    };
 }

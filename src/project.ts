@@ -7,6 +7,7 @@ import { localModel } from './instances.ts';
 import { applyCageTopologyEdit, applyCageTransform } from './geometry/index.ts';
 import { applyNurbsEdit } from './geometry/nurbsEdit.ts';
 import { pullSurface } from './nurbsControl.ts';
+import { packPaint } from './packPaint.ts';
 
 export function emptyProject(): Project {
     return {
@@ -88,9 +89,13 @@ export function editProject(project: Project, edits: readonly Edit[]): Project {
     const next = structuredClone(project);
     let remainingCorners = 1_000_000;
     let remainingCopyBytes = 2_000_000;
+    let remainingPaintFaces = 65536;
     for (const step of structuredClone(edits) as readonly Edit[]) {
         id(step.id);
         switch (step.op) {
+            case 'packPaint':
+                remainingPaintFaces = packPaint(next, step, remainingPaintFaces);
+                break;
             case 'localModel':
                 remainingCopyBytes = localModel(next, step, remainingCopyBytes);
                 break;

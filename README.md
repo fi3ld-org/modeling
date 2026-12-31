@@ -230,6 +230,54 @@ range from zero to one, with defaults of one and zero. Use up to 256 points
 per path, 128 strokes and 2,048 segments per texture. The compiler budgets
 four million texel visits per document across the raster and blend passes.
 
+### Check where paint will appear
+
+Before painting, call `inspectUV` on a compiled mesh. To check a picked
+texture coordinate, pass `point: hit.textureUV` and `repeat: hit.uvScale ?? 1`.
+Omit `repeat` for raw unwrapped mesh UVs. The result gives triangle IDs,
+local positions in the rest pose and barycentric weights. Two triangles at
+the same point may just share an edge. Positions on opposite sides of a
+model reveal that both sides sample the same paint.
+
+```js
+const mesh = compiled.meshes.flap
+const places = inspectUV(mesh, {point: [0.31, 0.45], repeat: 1})
+const samples = inspectUV(mesh, {points: [[0.31, 0.45], [0.58, 0.62]], repeat: 1})
+```
+
+The single-point query returns up to eight hits by default. Use `limit`
+from 1 to 32 and continue with `offset` from `nextOffset`. The batch
+returns counts in order for up to 64 points. Both forms count and skip
+triangles with zero UV area. They check exact point locations, excluding
+brush radius and texture filtering. The four million candidate limit
+includes repeated tiles across the entire query.
+
+For new paint, end the mesh modifier stack with
+[`packUV`](src/geometry/README.md#pack-a-texture-atlas). To move **existing**
+art onto just one side of an object, pick a triangle on that side and use
+the following edit on the mesh and its texture.
+
+```js
+const painted = editProject(project, [
+    {op:'packPaint', id:'flap', texture:'leather', triangle:1, size:1024}
+])
+```
+
+This appends a `packUV` with `source:'uv'` and transforms every path and
+radius in the texture to the chosen island. The individual paths remain
+editable. Optional `padding` and `rotate` have the same meaning as in
+`packUV`. The image size is unchanged unless supplied. Allowed sizes are
+powers of two from 32 to 1,024 within 2,097,152 total texels per project.
+The procedural background is resampled at the new coordinates.
+
+Use an untiled surface with a dedicated texture and unwrapped strokes.
+The edit rejects other meshes using that texture, paths that cross the
+island boundary, and brush tips extending into holes. It checks geometric
+coverage before rasterization. Leave room for filtering and inspect both
+sides. A batch reserves 65,536 triangles for these edits, charging at least
+4,096 per operation. Simplify a complex path if the boundary check exceeds
+2,097,152 segment and endpoint tests against boundary edges.
+
 ## Shape keys
 
 Use the same vertex slots to draw a new pose. For a cloth panel with four

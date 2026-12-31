@@ -14,6 +14,10 @@ export type Stroke = {
 /** Upper bound on texel visits across a document, including compositing. */
 export const INK_BUDGET = 4_000_000;
 
+export function checkTextureSize(size: number) {
+    check([32, 64, 128, 256, 512, 1024].includes(size), 'texture size');
+}
+
 export function rgb(hex: string) {
     return [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
 }
@@ -50,7 +54,7 @@ function visits({ dx, dy }: Segment, diameter: number) {
 
 /** Resolve and bound all strokes before allocating any pixel buffers. */
 export function prepareInk(strokes: Stroke[], size: number) {
-    check([32, 64, 128, 256, 512].includes(size), 'texture size');
+    checkTextureSize(size);
     check(Array.isArray(strokes) && strokes.length <= 128, 'stroke count');
     const layers: Layer[] = [];
     let segments = 0,

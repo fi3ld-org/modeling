@@ -199,6 +199,7 @@ export function cageAtTriangle(mesh: Project['meshes'][string], triangle: number
                     'sculpt',
                     'transformSelection',
                     'projectUV',
+                    'packUV',
                 ].includes(kind)
         )
     )

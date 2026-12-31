@@ -19,7 +19,10 @@ export {
 export { nurbsAtHit } from './nurbsHit.ts';
 export { applyNurbsEdit, type NurbsEdit } from './geometry/nurbsEdit.ts';
 export type { Stroke } from './ink.ts';
+export type { PackPaint } from './packPaint.ts';
 export { surfaceAtHit, type SurfaceHit } from './surface.ts';
+export { probeUV, probeUVs, type UVQuery, type UVBatch } from './uvProbe.ts';
+export { inspectUV, validateUVInspection, type UVInspection } from './uvInspection.ts';
 export {
     cageAtTriangle,
     inspectCage,

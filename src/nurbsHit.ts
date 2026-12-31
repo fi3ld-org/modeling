@@ -6,7 +6,7 @@ import type { Project } from './types.ts';
 // These modifiers retain the source triangles in order and preserve their
 // corner order. Other operations can add or reorder faces. Never guess a
 // parameter from the color UVs, which may have seams and a different scale.
-const ordered = new Set(['bend', 'twist', 'taper', 'displace', 'sculpt', 'projectUV']);
+const ordered = new Set(['bend', 'twist', 'taper', 'displace', 'sculpt', 'projectUV', 'packUV']);
 
 function unit(x: number) {
     return Math.max(0, Math.min(1, x));

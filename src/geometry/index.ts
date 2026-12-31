@@ -25,6 +25,7 @@ export type {
     TopologyModifier,
     TopologyPage,
     TopologySelector,
+    UVAtlas,
 } from './types.ts';
 export { MAX_TRIANGLES, MAX_VERTICES } from './validation.ts';
 export { applyCageTopologyEdit } from './cageEdit.ts';
@@ -34,6 +35,7 @@ export { inspectMesh } from './inspect.ts';
 export { pickMesh } from './pick.ts';
 export { inspectTopology, prepareTopology } from './query.ts';
 export { validateTopologySelector } from './selection.ts';
+export { islandAtTriangle } from './atlas.ts';
 
 function plan(recipe: Geometry) {
     const shape = planShape(recipe);
@@ -54,7 +56,7 @@ export function estimateMesh(recipe: Geometry): MeshEstimate {
 export function buildMesh(recipe: Geometry): Mesh {
     const { create, modifiers } = plan(recipe);
     const out = create();
-    if (modifiers.some((m) => m.kind !== 'projectUV')) delete out.analytic;
-    for (const modifier of modifiers) applyModifier(out, modifier);
+    if (modifiers.some((m) => m.kind !== 'projectUV' && m.kind !== 'packUV')) delete out.analytic;
+    for (const modifier of modifiers) applyModifier(out, modifier, recipe);
     return finish(out);
 }

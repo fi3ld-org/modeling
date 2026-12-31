@@ -1,6 +1,7 @@
 import type { CompiledProject } from './compile.ts';
 import { check, reference, vector } from './checks.ts';
 import { cross, offset, position } from './geometry/math.ts';
+import { islandAtTriangle } from './geometry/atlas.ts';
 import type { Mesh, Point2, Point3 } from './geometry/types.ts';
 
 export type SurfaceHit = {
@@ -54,7 +55,11 @@ export function surfaceAtHit(project: CompiledProject, hit: SurfaceHit) {
     const sample = (axis: number) =>
         indices.reduce((s, j, i) => s + barycentric[i] * Math.fround(mesh.uvs[2 * j + axis]), 0);
     const uv: Point2 = [sample(0), sample(1)];
-    const base = { barycentric, uv };
+    const base = {
+        barycentric,
+        uv,
+        ...(mesh.atlas && { island: islandAtTriangle(mesh, hit.triangle) }),
+    };
     const material =
         hit.material === undefined
             ? undefined
@@ -68,5 +73,11 @@ export function surfaceAtHit(project: CompiledProject, hit: SurfaceHit) {
     const i = 3 * (y * size + x);
     const color =
         '#' + Array.from(data.subarray(i, i + 3), (v) => v.toString(16).padStart(2, '0')).join('');
-    return { ...base, texture, textureUV, texel: { x, y, size, color } };
+    return {
+        ...base,
+        texture,
+        textureUV,
+        ...(scale !== 1 && { uvScale: scale }),
+        texel: { x, y, size, color },
+    };
 }
