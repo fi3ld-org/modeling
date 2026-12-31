@@ -1,4 +1,5 @@
 import { planCage } from './cage.ts';
+import { planNurbs } from './nurbs.ts';
 import { border, extrude } from './extrude.ts';
 import { box, plane, sphere, torus } from './primitives.ts';
 import { lathe, loft } from './rings.ts';
@@ -68,6 +69,8 @@ export function planShape(recipe: Geometry): Plan {
         fields(recipe, 'kind modifiers ' + names);
     }
     switch (recipe.kind) {
+        case 'nurbs':
+            return planNurbs(recipe);
         case 'cage':
             return planCage(recipe);
         case 'box': {

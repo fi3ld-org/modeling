@@ -81,6 +81,35 @@ to return to the default. A `model` edit can change the list of clips. Use
 replace a single cue. Use `removeCue` with the same IDs to delete it.
 All edits in a batch share one validation boundary for the resulting document.
 
+### Change one occurrence of a shared part
+
+Use `inspectUsage(project,{collection:'materials',id:'red'})` on a validated
+project to find the affected parts. The same query works for meshes, models,
+clips and textures. `total` counts paths expanded in scenes, including hidden
+parts and repetitions. `scenes` breaks that count down by scene. `authored`
+counts explicit references, even in unused definitions. Both lists use the
+same `offset` and `limit` (1 to 12, default 6). Follow `nextOffset` until absent.
+`hidden` describes the initial hierarchy before cue changes.
+
+Suppose the path `ship/mast/flag` in scene `night` uses the models `boat` and
+`rig`. To recolor only that flag while preserving its path, copy the two
+models that lead to it and change the new definition in one edit.
+
+```js
+const next = editProject(project, [
+    {op:'localModel',id:'night',path:'ship/mast',
+        copies:[['boat','nightBoat'],['rig','nightRig']]},
+    {op:'node',model:'nightRig',id:'flag',
+        value:{...project.models.rig.nodes.flag,material:'green'}}
+])
+```
+
+The path ends at the part that instances the innermost model. Supply one
+pair of expected source and fresh destination IDs per hop, up to 12.
+A repeated part on this path would change all copies, so the edit rejects
+it. Clips, geometry and materials keep their IDs. To sculpt just that flag,
+also copy its mesh and point the new part at the copy.
+
 Inspect the [modeling recipes and modifiers](src/geometry/README.md) to choose
 a tool. `pickMesh(mesh, origin, direction)` returns a local hit or null. Use
 `{op: "modifier", id: "hull", value: {kind: "loop", levels: 1}}` in an edit batch
@@ -154,6 +183,14 @@ Check the actual counts, estimated errors and local distance thresholds in
 `compiled.meshes.hoop.levels`, and the reasons for any `skippedLevels`.
 Picking, editing, physics and GLB export keep the full mesh. `removeLevels`
 clears the requests for that mesh.
+
+## Curved sheets
+
+For a sail or a hull panel, use a [NURBS patch](src/geometry/README.md#nurbs-patches).
+Refine it without changing the form, pull a picked point or edit individual
+control weights. Use the same grid on several shapes to animate a flexible
+sheet. The player and GLB use the resulting triangles. Keep the original file
+to edit the control surface.
 
 ## Paint a texture
 
@@ -259,7 +296,7 @@ In the player, send a `frame` request with a `sequence` of inputs and optional
 `ticks`. For example, `sequence:[{steps:60,jump:true}], ticks:[0,1,30,60]`
 produces four views of one jump from a single physics run. Positions in
 `sheet.poses` correspond to the same fixed steps as the trajectory. The clock
-uses 60 ticks per second even in accelerated playback. Supply two to eight
+uses 60 ticks per second even in accelerated playback. Supply two to twelve
 increasing ticks from zero to the last step, including the last step. A cue
 can change the scene and reset its local time. Each pose reports both the
 input tick and local time. The player pauses on the last pose.
@@ -353,6 +390,21 @@ at most 14,400 fixed 1/60 s steps. Each segment has 1 to 600 steps.
 `forward`, `right` and `lift` accept values from −1 to 1. `jump` and `action`
 only fire at the first step of their segment. Store up to 32 takes per file.
 
+To compare movement across revisions, replay the same inputs with headless
+Godot and read a JSON trace from standard output.
+
+```sh
+node scripts/scene.mjs demo.simulation --take demo --trace --every 2 --track player
+```
+
+The player advances at a fixed 60 Hz. Each sample records the physics tick,
+scene, scene time and player position when present. Repeat `--track` for up
+to eight distinct part paths. The trace includes their world positions
+while they exist in the active scene. A path must exist in the project.
+`--every` accepts 1 to 1800 ticks and defaults to 1. The last tick is
+always included. Use `completed` to check a finish cue, independently of
+whether all the inputs ran. Use a rendered session to measure frame rates.
+
 For inspection, the player's frame command accepts
 `fit:{node:'boat/sail',from:[1,0.3,1],padding:0.08}`. It frames the current
 pose and visible descendants from the given direction, then restores
@@ -367,6 +419,11 @@ a fit or camera position and target, a pixel and up to eight named nodes.
 The sheet shares one pass (beauty, clay, normals or depth), encoding and
 width. Read `sheet.poses` in row order. Playback stays paused at the last
 requested scene and time with its original camera.
+
+Set `width` to cap the longer edge. The maximum is 1600 pixels for one
+frame and 2560 for an entire sheet. Encoded images must fit 1.5 MiB. For
+busy JPEG sheets, the player tries a lower quality before resizing tiles.
+PNG keeps lossless compression. Check `sheet.tile` for the actual resolution.
 
 The public compiler rejects unknown keys, non-finite numbers, dangling references,
 cycles, unsafe dimensions and excessive expanded geometry. Keep geometry recipes

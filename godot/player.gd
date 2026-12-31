@@ -205,6 +205,9 @@ func handle(command:Dictionary)->void:
     busy=true
     var op:String=command.op
     var input:Take
+    if op=="frame" and not Take.valid_frame(command):
+        answer(command,{"error":"Invalid frame size or sampling arguments."})
+        return
     if command.has("shots") and (op!="frame" or not Capture.valid_shots(self,command)):
         answer(command,{"error":"Use 2 to 8 valid scene views with a common frame format."})
         return
@@ -217,7 +220,7 @@ func handle(command:Dictionary)->void:
         answer(command,{"error":"Supply a take or replay inputs."})
         return
     if command.has("ticks") and not Replay.valid(command,input):
-        answer(command,{"error":"Use 2 to 8 increasing replay ticks ending at the sequence length."})
+        answer(command,{"error":"Use 2 to 12 increasing replay ticks ending at the sequence length."})
         return
     if op=="load":
         if not open_data(command):

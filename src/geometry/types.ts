@@ -152,7 +152,22 @@ export type CageTopologyEdit =
           sharp?: boolean;
       };
 
+/** Clamped rational B-spline patch. Columns follow U and vary fastest. */
+export type Nurbs = {
+    kind: 'nurbs';
+    columns: number;
+    rows: number;
+    positions: number[];
+    weights?: number[];
+    degree?: [number, number];
+    knotsU?: number[];
+    knotsV?: number[];
+    segments?: [number, number];
+    modifiers?: Modifier[];
+};
+
 type Shape =
+    | Nurbs
     | Cage
     | { kind: 'box'; size: Point3; bevel?: number; segments?: number }
     | { kind: 'sphere'; radius: number; segments?: number; rings?: number }

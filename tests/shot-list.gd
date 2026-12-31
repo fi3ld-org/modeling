@@ -83,11 +83,12 @@ func execute(command:Dictionary)->Dictionary:
 func validate()->void:
     var command:={"op":"frame","id":"request","shots":VIEWS}
     expect(Capture.valid_shots(stage,command),"rejected valid list")
+    expect(Capture.valid_shots(stage,command.merged({"width":2560})),"large contact sheet")
     var single:={"scene":"main"}
     var limits:={"scene":"sheet","time":86400,"fit":{"node":"row@1/sub-node","padding":0.4,"from":[0,1,0]}}
     expect(Capture.valid_shots(stage,{"op":"frame","shots":[single,limits],"width":128,"pass":"depth","span":0.01}),"limits")
     for extra in [{"op":"observe"},{"shots":[]},{"shots":null},{"shots":[single]},{"shots":VIEWS+[single]},
-        {"width":127},{"width":1601},{"encoding":"webp"},{"pass":"mask"},{"pass":"mask","focus":"box"},
+        {"width":127},{"width":2561},{"encoding":"webp"},{"pass":"mask"},{"pass":"mask","focus":"box"},
         {"span":100},{"span":10001,"pass":"depth"},{"pass":"unknown"},{"time":0},{"fit":{"node":"group"}},
         {"nodes":[]},{"pixel":[0,0]},{"scene":"main"},{"samples":[]},{"turntable":3},{"times":[0,1]},
         {"position":[0,0,4],"target":[0,0,0]},{"take":"preview"},{"ticks":[0,5]},{"sequence":[{"steps":4}]}]:

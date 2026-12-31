@@ -5,6 +5,9 @@ import type { CageEdit } from './controlCage.ts';
 import type { CageTopologyEdit, CageTransformEdit } from './geometry/index.ts';
 import type { Stroke } from './ink.ts';
 import type { Take } from './take.ts';
+import type { LocalModelEdit } from './instances.ts';
+import type { NurbsEdit } from './geometry/nurbsEdit.ts';
+import type { SurfacePull } from './nurbsControl.ts';
 
 export type Vec3 = Point3;
 export type Transform = { position?: Vec3; rotation?: Vec3; scale?: Vec3 };
@@ -182,6 +185,9 @@ export type Collection = Exclude<
 >;
 type SceneSettings = Omit<Scene, 'nodes'>;
 export type Edit =
+    | LocalModelEdit
+    | NurbsEdit
+    | SurfacePull
     | CageEdit
     | CageTopologyEdit
     | CageTransformEdit

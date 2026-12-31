@@ -27,9 +27,22 @@ func check_targets()->void:
     expect(-direction.basis.z.normalized().dot(delta.normalized())>0.99999,"live pointer")
 
 func check_sheet()->void:
+    # Compare the same mask alone and in a grid limited by the short side.
+    for dimensions in [Vector2i(1040,752),Vector2i(752,1040)]:
+        var source:=Image.create_empty(dimensions.x,dimensions.y,false,Image.FORMAT_RGB8)
+        source.fill(Color.DARK_BLUE)
+        source.fill_rect(Rect2i(80,230,317,31),Color.GOLD)
+        var group:=Capture.Sheet.new(8)
+        var one:=Capture.Sheet.new(1)
+        expect(Capture.append(group,source.duplicate(),768),"mask in sheet")
+        var long_edge:=maxi(group.tile.x,group.tile.y)
+        expect(long_edge==265 and mini(group.tile.x,group.tile.y)==191,"single-frame aspect ratio")
+        expect(Capture.append(one,source,long_edge),"mask alone")
+        expect(group.tile==one.tile and one.image.get_data()==group.region(0).get_data(),"identical mask")
     # A border on each deterministic tile also detects accidental interpolation
     # between neighbors in the final, size-limited contact sheet.
-    var images:Array[Image]=[]
+    var sheet:=Capture.Sheet.new(4)
+    var reference:Image
     var rng:=RandomNumberGenerator.new()
     rng.seed=289
     for i in 4:
@@ -38,16 +51,20 @@ func check_sheet()->void:
         for k in bytes.size():bytes[k]=rng.randi()%256
         var shot:=Image.create_from_data(630,600,false,Image.FORMAT_RGB8,bytes)
         shot.fill_rect(Rect2i(0,0,630,17),Color.RED if i%2 else Color.BLUE)
-        images.append(shot)
-    var encoded:=Capture.encode(images,Vector2i(2,2),true)
+        if i==0:reference=shot
+        expect(Capture.append(sheet,shot,1600),"append sheet tile")
+    var encoded:=Capture.encode(sheet,true)
     var packed:=Marshalls.base64_to_raw(encoded.base64)
     expect(packed.size()<=Capture.MAX_BYTES,"image byte budget")
     var decoded:=Image.new()
     expect(decoded.load_png_from_buffer(packed)==OK,"sheet decoding")
-    expect(decoded.get_size()==images[0].get_size()*2,"sheet size")
+    expect(decoded.get_size()==sheet.tile*2 and sheet.tile.x<630,"sheet size")
+    reference.resize(sheet.tile.x,sheet.tile.y,Image.INTERPOLATE_LANCZOS)
+    expect(reference.get_data()==sheet.region(0).get_data(),"tile must be resampled directly")
     for i in 4:
-        var xy:=Vector2i(i%2,i/2)*images[0].get_size()+Vector2i(2,2)
-        expect(decoded.get_pixelv(xy)==(Color.RED if i%2 else Color.BLUE),"tile order")
+        for side in [0,sheet.tile.x-1]:
+            var xy:=Vector2i(i%2,i/2)*sheet.tile+Vector2i(side,2)
+            expect(decoded.get_pixelv(xy)==(Color.RED if i%2 else Color.BLUE),"tile border")
     expect(Capture.layout(Vector2i(600,400),6)==Vector2i(2,3),"sheet shape")
 
 func _physics_process(dt:float)->bool:

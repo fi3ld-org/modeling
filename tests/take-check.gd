@@ -2,7 +2,7 @@ extends SceneTree
 
 const Take=preload("res://take.gd")
 const FLIGHT:={"id":"flight","tick":0,"total":55}
-const TICKS:=[0,1,3,4,5,6,24,55]
+const TICKS:=[0,1,3,4,5,6,12,24,32,40,54,55]
 
 # Headless Godot has no rasterizer. Supply just the image and the post-draw
 # boundary. All steps, input events, cue transitions and captures are real.
@@ -77,7 +77,7 @@ func compare()->void:
     expect(baseline.take=={"id":"flight","tick":55,"total":55},"completed take")
     expect(baseline.history==["launch","arrival"] and baseline.samples.size()==55,"history or length")
     expect(stage.pulses==[[4,false,true],[6,true,false]],"actions fire only once")
-    var sampled:=await execute(command.merged({"op":"frame","ticks":TICKS},true))
+    var sampled:=await execute(command.merged({"op":"frame","ticks":TICKS,"width":2560},true))
     expect(stage.reads==TICKS,"captured take ticks")
     for key in ["samples","history","scene","time","player","objects","contacts","triggers","take"]:
         expect(baseline[key]==sampled[key],"different "+key+" after sampling")
@@ -113,6 +113,7 @@ func boundaries()->void:
         {"ticks":[0,55],"fit":{"node":"hero"}},{"pixel":[0,1],"ticks":[0,55]},
         {"op":"play","endTick":2},{"op":"play","pace":2},{"op":"observe"},{"unknown":true},
         {"op":"step","pixel":[0,1]},{"op":"play","width":256},{"width":"big"},{"encoding":"none"},
+        {"width":1601},{"width":2561,"ticks":TICKS},{"ticks":[0,1,2,3,4,5,6,7,8,9,10,11,55]},
         {"pass":"mask"},{"pass":"other"},{"nodes":"hero"},{"nodes":[false]},{"nodes":[""]},
         {"span":null},{"pixel":[0]},{"pixels":[[0,0],[1,2]]},{"pixels":[[0,0],[1,1]],"pixel":[0,0]},
         {"time":0},{"times":[0,1]},{"scene":"main"},{"position":[0,0,0]},{"target":[0,0,0]},

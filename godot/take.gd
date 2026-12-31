@@ -2,6 +2,8 @@ extends RefCounted
 
 const CONTROLS:=["steps","forward","right","lift","jump","action"]
 const CAPTURE:=["ticks","width","encoding","pass","focus","span","pixel","pixels"]
+const MAX_TICKS:=12
+const MAX_VIEWS:=8
 const PROTOTYPE_NAMES:=["constructor","hasOwnProperty","isPrototypeOf","propertyIsEnumerable",
     "toLocaleString","toString","valueOf"]
 
@@ -42,10 +44,35 @@ static func valid_library(takes,scenes:Dictionary)->bool:
         if not scenes.has(item.scene) or not duration(item.get("sequence"),true):return false
     return true
 
+# Only a real sheet can use the larger image budget. Never infer it from
+# the presence of a flag, a sequence length or a single timeline sample.
+static func frame_count(command:Dictionary)->int:
+    var count:=1
+    for key in ["ticks","times","shots","turntable"]:
+        if not command.has(key):continue
+        if count!=1:return 0
+        var value=command[key]
+        if key=="turntable":
+            if not whole(value,2,MAX_VIEWS):return 0
+            count=int(value)
+        else:
+            if not value is Array or value.size()<2 or value.size()>(MAX_TICKS if key=="ticks" else MAX_VIEWS):return 0
+            count=value.size()
+    return count
+
 # These are public JSON requests, even without the editor. Check pose and
 # output arguments before starting an input stream that changes the scene.
 static func valid_frame(command:Dictionary)->bool:
-    if not whole(command.get("width",1080),128,1600):return false
+    var count:=frame_count(command)
+    if not count or not whole(command.get("width",1080),128,2560 if count>1 else 1600):return false
+    if count>1:
+        if command.has("pixel") or command.has("pixels"):return false
+        var nodes=command.get("nodes",[])
+        if not nodes is Array or nodes.size()>8:return false
+        if command.has("times"):
+            if command.has("time") or command.has("fit"):return false
+            for time in command.times:
+                if not bounded(time,0,86400):return false
     if not bounded(command.get("span",100),0.01,10000):return false
     if command.get("encoding","jpg") not in ["jpg","png"]:return false
     if command.get("pass","beauty") not in ["beauty","clay","normals","mask","depth"]:return false

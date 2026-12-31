@@ -5,7 +5,7 @@ import type { Mesh, Point3 } from './types.ts';
 /** Duplicate vertices keep independent UVs while sharing smooth normals across chosen seams. */
 export type Surface = Omit<Mesh, 'normals'> & {
     seams: Map<number, number>;
-    analytic?: (p: Point3) => Point3;
+    analytic?: (p: Point3, vertex: number) => Point3;
 };
 
 export function surface(): Surface {
@@ -87,7 +87,7 @@ export function normals(out: Surface, seams = out.seams): number[] {
     for (let i = 0; i < result.length; i += 3) {
         if (seams.has(i / 3)) continue;
         if (out.analytic) {
-            const n = normalize(out.analytic(position(positions, i / 3)));
+            const n = normalize(out.analytic(position(positions, i / 3), i / 3));
             for (let k = 0; k < 3; k++) result[i + k] = n[k];
             continue;
         }

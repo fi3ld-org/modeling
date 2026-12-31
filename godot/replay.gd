@@ -14,7 +14,7 @@ static func valid(command:Dictionary,controls:Take=null)->bool:
         controls=Take.new()
         if not controls.bind(command,{}):return false
     var ticks=command.get("ticks")
-    if not ticks is Array or ticks.size()<2 or ticks.size()>8:return false
+    if not ticks is Array or ticks.size()<2 or ticks.size()>Take.MAX_TICKS:return false
     var nodes=command.get("nodes",[])
     if not nodes is Array or nodes.size()>8:return false
     for key in nodes:
@@ -44,7 +44,7 @@ func _init(request:Dictionary,pace:int)->void:
     Engine.time_scale=pace
 
 func next_tick()->int:
-    return int(command.ticks[sheet.images.size()])
+    return int(command.ticks[sheet.count])
 
 # The engine reads this limit once before a display frame's fixed steps.
 # End the batch exactly at the requested tick, without freezing active bodies
@@ -69,7 +69,7 @@ func collect(stage,shot:Image,tick:int)->bool:
     overrides={}
     drawing=false
     if tick!=next_tick() or not Capture.collect(sheet,stage,command,shot,tick):return false
-    if sheet.images.size()<sheet.total:budget(tick)
+    if sheet.count<sheet.total:budget(tick)
     return true
 
 func restore_timing()->void:

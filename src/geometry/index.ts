@@ -8,6 +8,7 @@ export type {
     Bounds,
     Brush,
     Cage,
+    Nurbs,
     CageTopologyEdit,
     Geometry,
     Mesh,
@@ -27,6 +28,7 @@ export type {
 } from './types.ts';
 export { MAX_TRIANGLES, MAX_VERTICES } from './validation.ts';
 export { applyCageTopologyEdit } from './cageEdit.ts';
+export { nurbsLayout, sampleNurbs } from './nurbs.ts';
 export { applyCageTransform, type CageTransformEdit } from './cageTransform.ts';
 export { inspectMesh } from './inspect.ts';
 export { pickMesh } from './pick.ts';

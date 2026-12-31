@@ -49,10 +49,80 @@ are positive unless a pole or zero bevel is explicitly allowed. Segment counts a
 | `extrude`  | A simple XY `polygon` in either winding and full `depth` centered on Z. Concavities are allowed. Omit repeated, collinear and closing corners. Holes can be cut later with a solid subtraction.                                  |
 | `mesh`     | Explicit indexed `positions` and `indices`. Optional `uvs` defaults to zero. Duplicate vertices for hard edges.                                                                                                                  |
 | `cage`     | Indexed quad control net with Catmull–Clark `levels`, optional `creases` and per-corner `cornerUVs`. See [control cages](#control-cages).                                                                                        |
+| `nurbs`    | Rectangular rational surface with weighted controls, clamped knots and analytic normals. See [NURBS patches](#nurbs-patches).                                                                                                    |
 
 Circular shapes default to 32 segments. Open tubes, lofts and lathes have flat end caps
 unless `capped` is false. Use `steps` to interpolate more rows per control interval on a loft
 or tube. Its default of one connects the indicated rows directly. Closed tubes have no caps.
+
+## NURBS patches
+
+Use an open rectangular patch for a fairing, a sail or an arched panel.
+Each control point, also called a pole, has a position and a positive weight.
+The following quadratic profile with two rows draws an exact quarter cylinder
+before tessellation. The middle pole of each row controls the arc.
+
+```js
+const k = Math.SQRT1_2
+const panel = {
+    kind: 'nurbs', columns: 3, rows: 2, degree: [2, 1],
+    positions: [1,0,0, 1,1,0, 0,1,0, 1,0,2, 1,1,2, 0,1,2],
+    weights: [1,k,1, 1,k,1], segments: [32,8]
+}
+const middle = sampleNurbs(panel, 0.5, 0.5)
+// middle.position is approximately [0.707107, 0.707107, 1]
+```
+
+Columns follow U and rows follow V. Supply 2 to 32 of each. The pole ID is
+`row * columns + column`. Omit `weights` for uniform ones or give one value
+in [0.0001, 10000] per pole. Degree is 1 to 5 on each axis, strictly below
+its point count. Each default is the smaller of 3 or that count minus one.
+Open uniform clamped knots are the default. Optional `knotsU` and `knotsV`
+each have `point count + degree + 1` entries. Endpoints 0 and 1 appear
+exactly `degree + 1` times each. Keep successive distinct knots at least
+0.000001 apart. Interior multiplicity may reach `max(1, degree - 1)`.
+
+`sampleNurbs` returns the continuous local position, both first derivatives,
+their normalized cross product and the contributing control IDs with their
+rational coefficients. The normal points along dU × dV. The display mesh
+samples evenly across the unit square with 1 to 256 intervals per axis,
+24 each by default. Change `segments` to see smaller curved features. Use
+`doubleSided` on a fabric material to show its back face too.
+
+### Refining and shaping a patch
+
+Use the shared project edits on a mesh named `arch`. Starting with the
+quarter cylinder above, add one span on V before pulling the middle. Both
+end profiles and the two straight boundary edges remain in place.
+
+```js
+const shaped = editProject(project, [
+    {op:'insertKnot', id:'arch', axis:'v', parameter:0.5},
+    {op:'pullSurface', id:'arch', uv:[0.5,0.5], move:[0.08,0.08,0], pinBoundary:true}
+])
+```
+
+`insertKnot` refines U or V without changing the continuous form or the
+display grid. Optional `count` defaults to 1. Inspect pole IDs again after
+refining. To set individual controls use
+`{op:'nurbs', id:'arch', points:[[4,1.1,1.1,1,0.8]]}`.
+Supply 1 to 256 unique IDs with XYZ and an optional replacement weight.
+
+Use `inspectNurbs(mesh,{uv:[u,v]})` for the support of a point. Use
+`{ids:[0,1]}` or `{offset:0,limit:16}` to read up to 36 poles. From a
+local ray hit, `nurbsAtHit(mesh,hit.triangle,hit.barycentric)` uses the
+grid's winding to recover the base patch parameters. They can differ from
+the texture UVs after a projection. Operations that change triangle order
+or topology can disable this lookup.
+
+`pullSurface` distributes a local displacement across the contributing
+poles while minimizing the sum of squared control movements. Pinning
+excludes all four boundary edges. A pull with no free support or excessive
+amplification fails. Moving a point on the base patch precedes modifiers,
+shape keys and skinning. Inspect the result after those steps as well.
+The sampled triangles approximate the analytic surface. Check high-curvature
+areas for folds, clipping and self-intersection. A patch has no automatic
+trimming, stitching to neighboring patches or guaranteed watertight volume.
 
 ## Control cages
 

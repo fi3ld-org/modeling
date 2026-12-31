@@ -3,7 +3,10 @@ import type { Collection, Edit, Project } from './types.ts';
 import { validateProject } from './validate.ts';
 import { validateSkin } from './skin.ts';
 import { applyCageEdit, checkCagePaint } from './controlCage.ts';
+import { localModel } from './instances.ts';
 import { applyCageTopologyEdit, applyCageTransform } from './geometry/index.ts';
+import { applyNurbsEdit } from './geometry/nurbsEdit.ts';
+import { pullSurface } from './nurbsControl.ts';
 
 export function emptyProject(): Project {
     return {
@@ -88,6 +91,9 @@ export function editProject(project: Project, edits: readonly Edit[]): Project {
     for (const step of structuredClone(edits) as readonly Edit[]) {
         id(step.id);
         switch (step.op) {
+            case 'localModel':
+                remainingCopyBytes = localModel(next, step, remainingCopyBytes);
+                break;
             case 'copyMesh': {
                 only(step, 'op id from', 'mesh copy');
                 const mesh = reference(step.from, next.meshes, 'mesh');
@@ -198,6 +204,22 @@ export function editProject(project: Project, edits: readonly Edit[]): Project {
             case 'cage':
                 applyCageEdit(next, step);
                 break;
+            case 'nurbs':
+            case 'insertKnot':
+            case 'pullSurface': {
+                const mesh = reference(step.id, next.meshes, 'mesh');
+                check(mesh.kind === 'nurbs', 'NURBS surface');
+                check(
+                    Array.isArray(mesh.positions) && mesh.positions.length <= remainingCorners * 3,
+                    'control net batch budget'
+                );
+                remainingCorners -= Math.ceil(mesh.positions.length / 3);
+                next.meshes[step.id] =
+                    step.op === 'pullSurface'
+                        ? pullSurface(mesh, step)
+                        : applyNurbsEdit(mesh, step);
+                break;
+            }
             case 'stroke':
             case 'removeStroke': {
                 const texture = reference(step.id, next.textures, 'texture');

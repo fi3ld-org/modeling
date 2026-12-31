@@ -7,6 +7,17 @@ export * from './pack.ts';
 export * from './levels.ts';
 export * from './skin.ts';
 export * from './take.ts';
+export type { LocalModelEdit } from './instances.ts';
+export { inspectUsage, validateUsageQuery, type UsageQuery } from './usage.ts';
+export {
+    inspectNurbs,
+    validateNurbsQuery,
+    pullSurface,
+    type SurfacePull,
+    type NurbsQuery,
+} from './nurbsControl.ts';
+export { nurbsAtHit } from './nurbsHit.ts';
+export { applyNurbsEdit, type NurbsEdit } from './geometry/nurbsEdit.ts';
 export type { Stroke } from './ink.ts';
 export { surfaceAtHit, type SurfaceHit } from './surface.ts';
 export {

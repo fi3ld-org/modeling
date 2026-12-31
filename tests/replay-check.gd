@@ -1,7 +1,9 @@
 extends SceneTree
 
 const Replay=preload("res://replay.gd")
-const TICKS:=[0,1,2,7,8,9,31,60]
+const Capture=preload("res://capture.gd")
+const Take=preload("res://take.gd")
+const TICKS:=[0,1,2,7,8,9,15,20,31,43,59,60]
 const NODES:=["hero","ball","flag","beacon"]
 const INPUT:=[{"steps":7,"forward":1},{"steps":1,"action":true,"right":1},
     {"steps":12,"jump":true,"lift":0.4},{"steps":40,"forward":1,"right":0.2}]
@@ -13,6 +15,7 @@ class HeadlessPlayer:
     extends "res://player.gd"
     var reply:={}
     var reads:=[]
+    var full_size:=false
     var resize_tick:=-1
     var omitted_tick:=-1
     var mask_ok:=true
@@ -39,7 +42,8 @@ class HeadlessPlayer:
             var draw:MeshInstance3D=parts.hero.get_child(0)
             var mat:=draw.material_override
             mask_ok=mask_ok and mat is ShaderMaterial and mat.get_shader_parameter("selected")==1.0
-        var shot:=Image.create_empty(72 if tick==resize_tick else 68,16,false,Image.FORMAT_RGB8)
+        var shot:=Image.create_empty(800,628,false,Image.FORMAT_RGBA8) if full_size else \
+            Image.create_empty(72 if tick==resize_tick else 68,16,false,Image.FORMAT_RGB8)
         shot.fill(Color.BLACK)
         shot.fill_rect(Rect2i(0,0,tick+1,1),Color.WHITE)
         return shot
@@ -77,12 +81,24 @@ func execute(command:Dictionary)->Dictionary:
     return stage.reply
 
 func validate()->void:
+    expect(Take.valid_frame({"width":1600}),"single-frame limit")
+    for fields in [{"times":[0,1,2,3,4,5,6,7]},{"turntable":8},{"ticks":TICKS}]:
+        expect(Take.valid_frame(fields.merged({"width":2560})),"sheet limit")
+        expect(not Take.valid_frame(fields.merged({"width":2561})),"oversized sheet")
+    var before:=stage.container
+    for fields in [{"width":1601},{"times":[0]},{"times":[0,1,2,3,4,5,6,7,8]},
+        {"turntable":1},{"turntable":9},{"turntable":2.5},{"times":[0,1],"turntable":3},
+        {"time":0,"times":[0,1]},{"times":[0,-1]},{"times":[0,1],"nodes":NODES+NODES+["extra"]}]:
+        stage.reply={}
+        stage.handle({"op":"frame","scene":"arrival","width":2560}.merged(fields,true))
+        expect(stage.reply.has("error") and stage.container==before,"invalid view mutated player "+str(fields))
     var valid:=request("main")
     valid.ticks=TICKS
+    valid.width=2560
     expect(Replay.valid(valid),"valid schedule rejected")
     var segment:={"steps":600}
     expect(Replay.valid(valid.merged({"sequence":[segment,segment,segment],"ticks":[0,1800]},true)),"max length")
-    for fields in [{"ticks":[60]},{"ticks":[0,1,2,3,4,5,6,7,60]},{"ticks":[-1,60]},
+    for fields in [{"ticks":[60]},{"ticks":[0,1,2,3,4,5,6,7,8,9,10,11,60]},{"ticks":[-1,60]},{"width":2561},
         {"ticks":[2,1,60]},{"ticks":[0,0,60]},{"ticks":[2.5,60]},{"ticks":[0,59]},
         {"ticks":[0,61]},{"ticks":["0",60]},{"sequence":[]},{"sequence":[{"steps":60.1}]},
         {"sequence":[segment,segment,segment,{"steps":1}]},{"sequence":[{"steps":601}]},
@@ -124,6 +140,8 @@ func compare(scene:String)->void:
     var baseline:=await execute(command)
     expect(stage.reads==[60] and not baseline.has("sheet"),"legacy frame")
     command.ticks=TICKS
+    command.width=2560
+    stage.full_size=scene=="launch"
     Engine.max_physics_steps_per_frame=5
     var result:=await execute(command)
     expect(not result.has("error"),"sample error "+str(result.get("error","")))
@@ -133,6 +151,10 @@ func compare(scene:String)->void:
     for key in ["samples","history","scene","time","completed","player","objects","contacts","triggers"]:
         expect(baseline[key]==result[key],"different "+key+" after sampling "+scene)
     check_sheet(result)
+    if stage.full_size:
+        stage.full_size=false
+        expect(result.sheet.tile==[800,628] and result.frame.width==2400 and result.frame.height==2512,"lost native pixels")
+        expect(Marshalls.base64_to_raw(result.frame.base64).size()<=Capture.MAX_BYTES,"large sheet budget")
     if scene=="main":
         expect(not result.contacts.is_empty(),"missing impact")
         var bottom:float=result.samples[31].positions.ball[1]
@@ -142,6 +164,17 @@ func compare(scene:String)->void:
         expect(result.scene=="arrival" and result.history==["launch","arrival"],"transition")
         expect(result.sheet.poses[4].time==0.0 and result.sheet.poses[4].eye==[0.0,4.0,10.0],"first new camera "+str(result.sheet.poses[4]))
         expect(not result.sheet.poses[4].points[3].visible and result.sheet.poses[5].points[3].visible,"jump boundary")
+
+func last_transition()->void:
+    var command:=request("launch")
+    command.sequence=[{"steps":59},{"steps":1,"action":true}]
+    command.ticks=TICKS
+    var result:=await execute(command)
+    check_sheet(result)
+    var poses:Array=result.sheet.poses
+    expect(poses[10].scene=="launch" and poses[11].scene=="arrival","last tick missed scene change")
+    expect(result.scene=="arrival" and result.time==0.0 and poses[11].time==0.0,"stale final frame")
+    expect(poses[10].points[3]==null and not poses[11].points[3].visible,"last tick tracked parts")
 
 func rates()->void:
     var command:={"op":"frame","scene":"main","nodes":NODES,"sampleEvery":1,
@@ -164,6 +197,29 @@ func rates()->void:
     Engine.time_scale=1.0
     Engine.physics_ticks_per_second=60
 
+func jpeg_budget()->void:
+    # A detailed band next to a flat area puts this sheet just over the
+    # default JPEG budget. Keep the original pixels with a modest quality
+    # adjustment before resorting to per-tile resampling.
+    var bytes:=PackedByteArray()
+    bytes.resize(800*628*3)
+    var rng:=RandomNumberGenerator.new()
+    rng.seed=82
+    for i in range(0,800*180*3):bytes[i]=rng.randi()%256
+    var shot:=Image.create_from_data(800,628,false,Image.FORMAT_RGB8,bytes)
+    var sheet:=Capture.Sheet.new(12)
+    for i in 12:
+        shot.fill_rect(Rect2i(0,180,800,448),Color8(10+20*i,12,16))
+        expect(Capture.append(sheet,shot,2560),"full-size JPEG tile")
+    var encoded:=Capture.encode(sheet,false)
+    var packed:=Marshalls.base64_to_raw(encoded.base64)
+    expect(packed.size()<=Capture.MAX_BYTES and encoded.mime=="image/jpeg","JPEG budget")
+    var decoded:=Image.new()
+    expect(decoded.load_jpg_from_buffer(packed)==OK and decoded.get_size()==Vector2i(2400,2512),"JPEG resolution")
+    for i in 12:
+        var pixel:=sheet.cell(i)*sheet.tile+Vector2i(400,314)
+        expect(absi(decoded.get_pixelv(pixel).r8-(10+20*i))<=3,"JPEG tile order")
+
 func exercise()->void:
     root.add_child(stage)
     expect(stage.load_data(JSON.parse_string(FileAccess.get_file_as_string("res://replay.json"))),"load")
@@ -171,6 +227,7 @@ func exercise()->void:
     validate()
     await compare("main")
     await compare("launch")
+    await last_transition()
     expect(stage.max_batch>1,"no multi-tick frames")
     await rates()
     var command:=request("main")
@@ -186,9 +243,10 @@ func exercise()->void:
     expect(not RenderingServer.frame_post_draw.is_connected(stage.capture_tick),"dangling frame callback")
     expect(Engine.time_scale==1.0 and Engine.physics_ticks_per_second==60 and Engine.max_physics_steps_per_frame==5,"engine restoration after skipped render")
     stage.omitted_tick=-1
-    var after:=await execute({"op":"frame","scene":"main","times":[0,0.2,0.1]})
+    var after:=await execute({"op":"frame","scene":"main","times":[0,0.2,0.1],"width":2560})
     expect(after.sheet.poses.size()==3 and not after.sheet.poses[0].has("tick"),"timeline after error")
-    var spin:=await execute({"op":"frame","scene":"main","turntable":3})
+    var spin:=await execute({"op":"frame","scene":"main","turntable":3,"width":2560})
     expect(spin.sheet.poses[0].eye==spin.camera.position and spin.sheet.poses[1].eye!=spin.camera.position,"preserve orbit")
+    jpeg_budget()
     if not failed:print("replay checks passed")
     quit(1 if failed else 0)
