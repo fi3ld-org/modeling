@@ -31,7 +31,7 @@ function smoothFans(size: number, graph: QuadGraph) {
     return root;
 }
 
-const UNIT = [0, 0, 1, 0, 1, 1, 0, 1];
+export const UNIT = [0, 0, 1, 0, 1, 1, 0, 1] as const;
 
 export function controlCharts(net: ControlNet, graph: QuadGraph, cornerUVs?: number[]): Charts {
     const { corners } = net;

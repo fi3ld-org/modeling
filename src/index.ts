@@ -6,6 +6,7 @@ export * from './compile.ts';
 export * from './pack.ts';
 export * from './levels.ts';
 export * from './skin.ts';
+export * from './take.ts';
 export {
     cageAtTriangle,
     inspectCage,

@@ -128,6 +128,16 @@ the two ends of an edge. Use `smooth:[[a,b]]` to remove that mark. Choose levels
 When a modifier can reorder faces, `cageAtTriangle` leaves the mapping undefined.
 Read the authored net directly with `inspectCage(panel, {kind:'point',ids:[2,3]})`.
 
+Cut through a strip of panels with
+`{op:'cutLoop',id:'panel',edge:[0,1],fractions:[0.2,0.8]}`. The distance
+fractions run from point 0 to point 1 in this example. The section at
+the first corner retains the original quad ID. Form a raised section
+with `{op:'extendQuads',id:'panel',quads:[0],distance:0.2,inset:0.04,sharp:true}`.
+The original panel becomes the cap. A positive inset needs a planar,
+convex outline. Use `inspectCage` to identify the new side walls and points.
+Remove paint and modifiers that select derived surface elements before a
+change to topology. Reapply them against the resulting mesh.
+
 To let Godot draw a simpler mesh at a distance, apply
 `{op: 'levels', id: 'hoop', value: [{ratio: 0.5, error: 0.01}, {ratio: 0.25, error: 0.03}]}`.
 Supply one to four decreasing triangle fractions and nondecreasing relative
@@ -217,6 +227,43 @@ or ascent, Shift for descent, E for interaction and R to restart from the entry.
 Every reference stays in the document. Rigid bodies, procedural effects, controller state and transitions
 are evaluated in Godot. A GLB preserves the supported scene and keyed animation
 subset. Use the player to check actual collisions, timing and gameplay.
+
+### Save and replay a take
+
+A take is a starting scene and a sequence of controller inputs. It lets
+someone reproduce a playthrough after a change to the model. The player
+computes the collisions and scene changes again on each run.
+
+```js
+import { writeFileSync } from 'node:fs'
+import { example } from './examples/index.ts'
+import { editProject } from './src/index.ts'
+
+const game = example('game')
+const withDemo = editProject(game, [{
+    op: 'put', collection: 'takes', id: 'demo',
+    value: { scene: game.entry, sequence: [
+        {steps: 90, forward: 1},
+        {steps: 30, jump: true, forward: 1},
+        {steps: 60, right: -0.5}
+    ]}
+}])
+writeFileSync('demo.simulation', JSON.stringify(withDemo), {flag: 'wx'})
+```
+
+Run `node scripts/scene.mjs demo.simulation --play --take demo`. Remove
+`--take demo` to open normally. Input on a game control takes over from
+the recorded player. Restart with R. A take holds 1 to 512 segments and
+at most 14,400 fixed 1/60 s steps. Each segment has 1 to 600 steps.
+`forward`, `right` and `lift` accept values from −1 to 1. `jump` and `action`
+only fire at the first step of their segment. Store up to 32 takes per file.
+
+For inspection, the player's frame command accepts
+`fit:{node:'boat/sail',from:[1,0.3,1],padding:0.08}`. It frames the current
+pose and visible descendants from the given direction, then restores
+the camera. A `turntable` of 2 to 8 samples uses the same scale for every
+angle. In a single frame, `pixels:[[0.4,0.6],[0.8,0.2]]` returns the ordered
+nearest triangle hits on the same pose.
 
 The public compiler rejects unknown keys, non-finite numbers, dangling references,
 cycles, unsafe dimensions and excessive expanded geometry. Keep geometry recipes

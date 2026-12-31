@@ -3,6 +3,7 @@ const Geometry=preload("res://mesh.gd")
 const Materials=preload("res://materials.gd")
 const Motion=preload("res://motion.gd")
 const Controller=preload("res://controller.gd")
+const Take=preload("res://take.gd")
 const Rig=preload("res://rig.gd")
 var rig:=Rig.new()
 var skins=preload("res://skin.gd").new()
@@ -33,6 +34,9 @@ var batches:=0
 var batched_parts:=0
 var contact_log:=[]
 var body_list:=[]
+var platforms:Array[AnimatableBody3D]=[]
+var platform_motion:={}
+var platforms_running:=false
 var draw_start:=0
 var frame_ms:=[]
 var play:=false
@@ -44,10 +48,15 @@ func _ready()->void:
     camera.far=4500.0
     camera.near=0.07
 
+func take_info()->Dictionary:
+    return {}
+
 # A null buffer refers only to the same resource in the last acknowledged
 # project on this player. An omitted key removes it. Reject stale deltas before
 # replacing the visible scene and keep no extra copy of the binary payload.
 func load_data(data:Dictionary)->bool:
+    var takes=data.get("takes",{})
+    if not Take.valid_library(takes,data.scenes):return false
     var geometry:={}
     var textures:={}
     var old_meshes:=0
@@ -69,7 +78,7 @@ func load_data(data:Dictionary)->bool:
             if data.scenes[key][field]!=null:continue
             if not pack.get("scenes",{}).has(key):return false
             data.scenes[key][field]=pack.scenes[key][field]
-    pack={"entry":data.entry,"scenes":data.scenes,"materials":data.materials}
+    pack={"entry":data.entry,"scenes":data.scenes,"materials":data.materials,"takes":takes.duplicate(true)}
     pickers.clear()
     meshes=geometry
     maps=textures
@@ -116,6 +125,9 @@ func enter(key:String,animate:bool)->void:
     contact_log.clear()
     frame_ms.clear()
     body_list.clear()
+    platforms.clear()
+    platform_motion.clear()
+    platforms_running=false
     parts.clear()
     spec.clear()
     motion.clear()
@@ -151,6 +163,7 @@ func enter(key:String,animate:bool)->void:
         if item is RigidBody3D:
             body_list.append(item)
             item.freeze=not animate
+        elif item is AnimatableBody3D:platforms.append(item)
         if n.has("motion"):
             var track:={"object":item,"spec":n,"animated":animated.get(n.id,{})}
             for m in n.motion:track[m.property]=item.get(m.property)
@@ -232,12 +245,32 @@ func orbit(delta:Vector2,zoom:float)->void:
     face(pivot+offset*distance,pivot)
 
 func set_clock(value:float)->void:
+    platform_motion.clear()
+    platforms_running=false
     elapsed=value
     if game and game.ocean:
         game.subject.position=game.actor.position
         game.float_on_water(value,game.subject.rotation.y,0.0,0.0)
     pose()
     track_camera(0)
+
+# move_and_slide reads the supporting body's velocity from the last solver
+# step. Its first idle step would replace this with zero. Save at the next
+# physics callback (the final moving step has now been simulated) and restore
+# only once, before resuming the character, including a jump on that tick.
+func sync_platforms()->void:
+    if platforms.is_empty() or platforms_running==play:return
+    platforms_running=play
+    for platform in platforms:
+        var state:=PhysicsServer3D.body_get_direct_state(platform.get_rid())
+        if not state:continue
+        if not play:
+            platform_motion[platform]=[state.linear_velocity,state.angular_velocity]
+        elif platform_motion.has(platform):
+            var motion_at_pause:Array=platform_motion[platform]
+            state.linear_velocity=motion_at_pause[0]
+            state.angular_velocity=motion_at_pause[1]
+    if play:platform_motion.clear()
 
 func running(value:bool)->void:
     play=value

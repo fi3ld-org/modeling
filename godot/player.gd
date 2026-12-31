@@ -9,11 +9,8 @@ var commands:=[]
 var pending:={}
 var replay:Replay
 var remaining:=0
-var sequence:=[]
-var segment:=0
-var segment_tick:=0
+var controls:Take
 var total_ticks:=0
-var rate:=1
 var trace:=[]
 var busy:=false
 var dragging:=false
@@ -34,7 +31,22 @@ func _ready()->void:
     elif FileAccess.file_exists("res://project.json"):
         var data=JSON.parse_string(FileAccess.get_file_as_string("res://project.json"))
         if data is Dictionary and load_data(data):
-            enter(data.entry,true)
+            # Only the trusted standalone launcher can request autoplay.
+            if data.has("bootTake"):
+                var boot:=Take.new()
+                if boot.bind({"op":"play","take":data.bootTake},pack.takes):
+                    begin_controls(boot)
+                    running(true)
+            else:enter(data.entry,true)
+
+func load_data(data:Dictionary)->bool:
+    if not super(data):return false
+    clear_controls()
+    return true
+
+func take_info()->Dictionary:
+    if not controls or controls.id.is_empty():return {}
+    return {"id":controls.id,"tick":controls.tick,"total":controls.total}
 
 func receive(args:Array)->void:
     var command=JSON.parse_string(args[0])
@@ -77,6 +89,7 @@ func respond(command:Dictionary)->void:
     var state:=Observation.snapshot(self,command.get("nodes",[]))
     if command.op=="load":state.retained=command.get("retained",false)
     if command.has("pixel"):state.hit=Observation.pick(self,command.pixel)
+    if command.has("pixels"):state.hits=Observation.picks(self,command.pixels)
     if trace.size(): state.samples=trace.duplicate()
     trace.clear()
     answer(command,state)
@@ -89,12 +102,29 @@ func aim(command:Dictionary)->void:
         override_view=false
         track_camera(0)
 
-func restart(animate:bool)->void:
-    last_scenes.clear()
+func clear_controls()->void:
+    controls=null
     touch.clear()
     dragging=false
     press_jump=false
     press_action=false
+
+func begin_controls(input:Take)->void:
+    clear_controls()
+    controls=input
+    if controls.id.is_empty():return
+    last_scenes.clear()
+    enter(controls.scene,false)
+
+func take_over()->void:
+    if not controls:return
+    clear_controls()
+    running(true)
+    redraw()
+
+func restart(animate:bool)->void:
+    last_scenes.clear()
+    clear_controls()
     enter(pack.entry,animate)
 
 # Only an edit of this same open document may retain the inspection view.
@@ -119,9 +149,9 @@ func open_data(command:Dictionary)->bool:
     return true
 
 func compose(command:Dictionary)->bool:
-    if command.has("scene"):
-        if not pack.scenes.has(command.scene):return false
-        enter(command.scene,false)
+    if command.has("scene") and not pack.scenes.has(command.scene):return false
+    if command.has("scene") or command.has("time") or command.has("times"):clear_controls()
+    if command.has("scene"):enter(command.scene,false)
     if command.has("time"):
         running(false)
         set_clock(float(command.time))
@@ -146,7 +176,7 @@ func finish_replay(error:="")->void:
     release_replay()
     pending={}
     remaining=0
-    sequence=[]
+    if controls and controls.id.is_empty():controls=null
     running(false)
     var state:Dictionary
     if error.is_empty():
@@ -173,10 +203,19 @@ func frame(command:Dictionary)->void:
 
 func handle(command:Dictionary)->void:
     busy=true
-    if command.has("ticks") and not Replay.valid(command):
+    var op:String=command.op
+    var input:Take
+    if op=="step" or command.has("take") or command.has("sequence"):
+        input=Take.new()
+        if not input.bind(command,pack.get("takes",{})):
+            answer(command,{"error":"Unknown take or invalid replay inputs, duration or pace."})
+            return
+    elif command.has("endTick") or command.has("pace") or command.has("sampleEvery"):
+        answer(command,{"error":"Supply a take or replay inputs."})
+        return
+    if command.has("ticks") and not Replay.valid(command,input):
         answer(command,{"error":"Use 2 to 8 increasing replay ticks ending at the sequence length."})
         return
-    var op:String=command.op
     if op=="load":
         if not open_data(command):
             answer(command,{"error":"Missing previous geometry. Reload the complete scene."})
@@ -192,32 +231,27 @@ func handle(command:Dictionary)->void:
         if not pack.scenes.has(key):
             answer(command,{"error":"Unknown scene."})
             return
+        clear_controls()
         enter(key,command.get("play",false))
-    elif op=="play":running(true)
+    elif op=="play":
+        if input:begin_controls(input)
+        elif controls and controls.tick==controls.total:clear_controls()
+        running(true)
     elif op=="pause":running(false)
     elif op=="seek":
+        clear_controls()
         running(false)
         set_clock(float(command.time))
     elif op=="camera":aim(command)
     elif op=="frame" and not compose(command):
         answer(command,{"error":"Unknown scene."})
         return
-    elif op=="step" or (op=="frame" and command.has("sequence")):
+    elif input:
+        begin_controls(input)
         pending=command
-        sequence=command.get("sequence",[command])
-        segment=0
-        segment_tick=0
-        total_ticks=0
-        for input in sequence:total_ticks+=int(input.steps)
+        total_ticks=input.end_tick
         remaining=total_ticks
-        rate=int(command.get("pace",1))
-        if command.has("ticks"):
-            replay=Replay.new(command,rate)
-        elif rate>1:
-            # Increase both settings to retain exactly 1/60 s per physics tick.
-            Engine.max_physics_steps_per_frame=8*rate
-            Engine.physics_ticks_per_second=60*rate
-            Engine.time_scale=rate
+        if command.has("ticks") or input.pace>1:replay=Replay.new(command,input.pace)
         running(true)
         return
     elif op=="frame":
@@ -239,8 +273,9 @@ func _process(_delta:float)->void:
     update_activity()
 
 func _physics_process(dt:float)->void:
+    sync_platforms()
     if not play or not container:return
-    if replay and total_ticks-remaining>=replay.next_tick():
+    if replay and replay.sheet and total_ticks-remaining>=replay.next_tick():
         # A forced fixed-fps host may ignore the per-frame step limit. Never
         # label a later image with an earlier tick.
         finish_replay("The renderer skipped a requested replay tick.")
@@ -249,16 +284,12 @@ func _physics_process(dt:float)->void:
     var lift:=0.0
     var jump:=false
     var action:=false
-    if remaining>0:
-        var input:Dictionary=sequence[segment]
-        axis=Vector2(input.get("right",0),input.get("forward",0))
-        lift=float(input.get("lift",0))
-        jump=input.get("jump",false) and segment_tick==0
-        action=input.get("action",false) and segment_tick==0
-        segment_tick+=1
-        if segment_tick==int(input.steps):
-            segment+=1
-            segment_tick=0
+    if controls and controls.tick<controls.total:
+        controls.advance()
+        axis=controls.axis
+        lift=controls.lift
+        jump=controls.jump
+        action=controls.action
     else:
         axis.x=int(Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT))-int(Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT))
         axis.y=int(Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP))-int(Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN))
@@ -275,6 +306,7 @@ func _physics_process(dt:float)->void:
         press_jump=false
         press_action=false
     step(dt,axis,lift,jump,action)
+    if controls and remaining==0 and controls.tick==controls.total:running(false)
     if remaining>0:
         remaining-=1
         var every:=int(pending.get("sampleEvery",0))
@@ -287,16 +319,13 @@ func _physics_process(dt:float)->void:
             if game:sample.player=Observation.array(game.subject.position)
             trace.append(sample)
         if remaining==0:
-            if replay:
+            if controls.id.is_empty():controls=null
+            if replay and replay.sheet:
                 # The last render can be delayed by a background viewport.
                 replay.restore_timing()
                 running(false)
                 return
-            if rate>1:
-                Engine.time_scale=1.0
-                Engine.physics_ticks_per_second=60
-                Engine.max_physics_steps_per_frame=8
-            sequence=[]
+            if replay:release_replay()
             running(false)
             var reply:=pending
             pending={}
@@ -316,6 +345,8 @@ func _unhandled_input(event:InputEvent)->void:
         dragging=false
     if busy:return
     if event is InputEventKey and event.pressed and not event.echo:
+        if event.keycode in [KEY_W,KEY_A,KEY_S,KEY_D,KEY_UP,KEY_LEFT,KEY_DOWN,KEY_RIGHT,KEY_SPACE,KEY_SHIFT,KEY_E,KEY_ENTER]:
+            take_over()
         if event.keycode==KEY_SPACE:press_jump=true
         if event.keycode==KEY_E or event.keycode==KEY_ENTER:press_action=true
         if event.keycode==KEY_R:
@@ -334,6 +365,7 @@ func _unhandled_input(event:InputEvent)->void:
         orbit(event.relative,1.0)
         redraw()
     if event is InputEventScreenTouch:
+        take_over()
         var half:=get_viewport().get_visible_rect().size.x*0.5
         var altitude:bool=game!=null and game.config.mode=="fly" and event.position.x>half
         touch[event.index]={"origin":event.position,"tap":true,"axis":Vector2.ZERO,"altitude":altitude}

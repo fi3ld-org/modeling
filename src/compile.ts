@@ -21,6 +21,7 @@ export type CompiledProject = {
     materials: Project['materials'];
     textures: Record<string, ReturnType<typeof texturePixels>>;
     scenes: Record<string, Stage>;
+    takes?: Project['takes'];
     entry: string;
 };
 
@@ -213,7 +214,14 @@ export class ProjectCompiler {
         }
         this.meshes = next;
         this.textures = maps;
-        return { meshes, materials: p.materials, textures, scenes, entry: p.entry };
+        return {
+            meshes,
+            materials: p.materials,
+            textures,
+            scenes,
+            entry: p.entry,
+            ...(p.takes && { takes: p.takes }),
+        };
     }
 }
 

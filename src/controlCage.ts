@@ -1,5 +1,6 @@
 import { check, only, reference, vector } from './checks.ts';
 import type { Geometry, Point2, Point3 } from './geometry/types.ts';
+import { requireIndependentModifiers } from './geometry/cageEdit.ts';
 import type { Project } from './types.ts';
 
 export type ControlCage = Extract<Geometry, { kind: 'cage' }>;
@@ -34,6 +35,13 @@ function edge(a: number, b: number) {
     return a < b ? a + ':' + b : b + ':' + a;
 }
 
+export function checkCagePaint(project: Project, id: string) {
+    check(
+        !project.skins?.[id]?.paint?.length,
+        'reset painted weights before changing cage topology'
+    );
+}
+
 // Called inside editProject after cloning the batch. Keep control IDs stable,
 // even if splitting normals changes the number of GPU vertices.
 export function applyCageEdit(project: Project, edit: CageEdit) {
@@ -49,10 +57,10 @@ export function applyCageEdit(project: Project, edit: CageEdit) {
     check(Number.isInteger(count) && Number.isInteger(faces), 'cage buffers');
     if (edit.levels !== undefined) {
         element(edit.levels, 5, 'subdivision level');
-        check(
-            edit.levels === cage.levels || !project.skins?.[edit.id]?.paint?.length,
-            'reset painted weights before changing cage resolution'
-        );
+        if (edit.levels !== cage.levels) {
+            checkCagePaint(project, edit.id);
+            requireIndependentModifiers(cage);
+        }
         cage.levels = edit.levels;
     }
     if (edit.points !== undefined) {

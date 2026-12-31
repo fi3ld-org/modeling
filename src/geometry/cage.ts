@@ -6,6 +6,7 @@ import {
     checkPositions,
     checkUvs,
     count,
+    fields,
     list,
     MAX_TRIANGLES,
     measure,
@@ -145,6 +146,8 @@ function render(net: ControlNet, charts: Charts, boundary: number): Surface {
 }
 
 export function planCage(cage: Cage) {
+    fields(cage, 'kind positions quads levels creases cornerUVs modifiers');
+    requireValue(cage.kind === 'cage', 'Expected a control cage');
     const levels = count(cage.levels, 0, 4);
     const steps = 2 ** levels;
     const control = controls(cage, steps);
@@ -160,6 +163,8 @@ export function planCage(cage: Cage) {
     const boundary = graph.boundary * steps;
     const renderEdges = edges * steps + faces * (2 * steps * (steps - 1) + steps * steps);
     return {
+        control,
+        graph,
         estimate,
         boundary,
         renderEdges,

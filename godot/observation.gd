@@ -35,6 +35,12 @@ static func local_bounds(stage,key:String)->AABB:
     if stage.skins.instances.has(key):return stage.skins.instances[key].bounds()
     return stage.meshes[stage.spec[key].mesh].get_aabb()
 
+static func part_visible(stage,key:String)->bool:
+    if stage.skins.instances.has(key):return stage.skins.instances[key].visual.is_visible_in_tree()
+    var parent:Node3D=stage.parts.get(stage.spec[key].get("parent",""),stage.container)
+    var item:Node3D=stage.parts.get(key,parent)
+    return item.is_visible_in_tree()
+
 static func info(stage,key:String,include_bounds:=true)->Dictionary:
     var n:Dictionary=stage.spec[key]
     var t:Transform3D=stage.transform_for(key)
@@ -46,11 +52,10 @@ static func info(stage,key:String,include_bounds:=true)->Dictionary:
     if not camera.is_position_behind(p):
         var pixel:=camera.unproject_position(p)
         item.pixel=[pixel.x,pixel.y]
-    item.visible=target.is_visible_in_tree() if target else stage.parts.get(n.get("parent",""),stage.container).is_visible_in_tree()
+    item.visible=part_visible(stage,key)
     if stage.skins.instances.has(key):
         item.skinned=true
         item.jointCount=n.joints.size()
-        item.visible=stage.skins.instances[key].visual.is_visible_in_tree()
     if include_bounds and n.has("mesh"):
         var bounds:AABB=t*local_bounds(stage,key)
         item.mesh=n.mesh
@@ -76,48 +81,59 @@ static func info(stage,key:String,include_bounds:=true)->Dictionary:
 # Hit the evaluated triangle buffers, including GPU-instanced leaves. This
 # samples geometry, independent of collision shapes, opacity and vertex shaders.
 static func pick(stage,pixel:Array)->Dictionary:
+    return picks(stage,[pixel])[0]
+
+# All rays see one pose. Look up visibility, transforms and broad-phase
+# bounds once per instance, even in a dense instanced scene.
+static func picks(stage,pixels:Array)->Array:
     var camera:Camera3D=stage.camera
     var size:=camera.get_viewport().get_visible_rect().size
-    var screen:=Vector2(pixel[0],pixel[1])*size
-    var origin:=camera.project_ray_origin(screen)
-    var direction:=camera.project_ray_normal(screen)
-    var nearest:=INF
-    var result:={}
+    var origins:=PackedVector3Array()
+    var directions:=PackedVector3Array()
+    var nearest:=PackedFloat64Array()
+    var hits:=[]
+    for pixel in pixels:
+        var screen:=Vector2(pixel[0],pixel[1])*size
+        origins.append(camera.project_ray_origin(screen))
+        directions.append(camera.project_ray_normal(screen))
+        nearest.append(INF)
+        hits.append({})
     for key in stage.spec:
         var part:Dictionary=stage.spec[key]
-        if not part.has("mesh"):continue
-        var item:Node3D=stage.parts.get(key,stage.parts.get(part.get("parent",""),stage.container))
-        if not item.is_visible_in_tree():continue
+        if not part.has("mesh") or not part_visible(stage,key):continue
         var transform:Transform3D=stage.transform_for(key)
         if absf(transform.basis.determinant())<1.0e-15:continue
         var local:=transform.affine_inverse()
-        var start:=local*origin
-        var ray:=(local.basis*direction).normalized()
-        var hit:Dictionary
         var deform=stage.skins.instances.get(key)
-        if deform:
-            if not deform.visual.is_visible_in_tree():continue
-            hit=deform.intersect(start,ray)
-        else:
-            var mesh:Mesh=stage.meshes[part.mesh]
-            if mesh.get_aabb().grow(0.00001).intersects_ray(start,ray)==null:continue
-            if not stage.pickers.has(part.mesh):
-                stage.pickers[part.mesh]=mesh.generate_triangle_mesh()
-            var picker:TriangleMesh=stage.pickers[part.mesh]
-            if not picker:continue
-            hit=picker.intersect_ray(start,ray)
-        if hit.is_empty():continue
-        var point:Vector3=transform*hit.position
-        var distance:=point.distance_to(origin)
-        var depth:float=-camera.global_basis.z.dot(point-camera.global_position)
-        if distance>=nearest or depth<camera.near or depth>camera.far:continue
-        nearest=distance
-        var normal:Vector3=(local.basis.transposed()*hit.normal).normalized()
-        result={"node":key,"mesh":part.mesh,"triangle":hit.face_index,
-            "distance":distance,"point":array(point),"normal":array(normal),
-            "localPoint":array(hit.position),"localOrigin":array(start),"localDirection":array(ray)}
-        if deform:deform.source_point(hit,result)
-    return result
+        var mesh:Mesh=stage.meshes[part.mesh]
+        var bounds:=mesh.get_aabb().grow(0.00001)
+        for i in pixels.size():
+            var origin:=origins[i]
+            var start:=local*origin
+            var ray:=(local.basis*directions[i]).normalized()
+            var hit:Dictionary
+            if deform:
+                hit=deform.intersect(start,ray)
+            else:
+                if bounds.intersects_ray(start,ray)==null:continue
+                if not stage.pickers.has(part.mesh):
+                    stage.pickers[part.mesh]=mesh.generate_triangle_mesh()
+                var picker:TriangleMesh=stage.pickers[part.mesh]
+                if not picker:continue
+                hit=picker.intersect_ray(start,ray)
+            if hit.is_empty():continue
+            var point:Vector3=transform*hit.position
+            var distance:=point.distance_to(origin)
+            var depth:float=-camera.global_basis.z.dot(point-camera.global_position)
+            if distance>=nearest[i] or depth<camera.near or depth>camera.far:continue
+            nearest[i]=distance
+            var normal:Vector3=(local.basis.transposed()*hit.normal).normalized()
+            var result:={"node":key,"mesh":part.mesh,"triangle":hit.face_index,
+                "distance":distance,"point":array(point),"normal":array(normal),
+                "localPoint":array(hit.position),"localOrigin":array(start),"localDirection":array(ray)}
+            if deform:deform.source_point(hit,result)
+            hits[i]=result
+    return hits
 
 static func snapshot(stage, requested:Array)->Dictionary:
     var camera:Camera3D=stage.camera
@@ -145,6 +161,8 @@ static func snapshot(stage, requested:Array)->Dictionary:
             "videoBytes":Performance.get_monitor(Performance.RENDER_VIDEO_MEM_USED),
             "frames":ms.size(),"medianMs":ms[ms.size()/2] if ms.size() else 0,
             "p95Ms":ms[floori(ms.size()*0.95)] if ms.size() else 0}}
+    var take:Dictionary=stage.take_info()
+    if not take.is_empty():data.take=take
     if stage.game:
         data.player={"id":stage.game.config.player,"position":array(stage.game.subject.global_position),
             "travel":stage.game.travel,"stride":stage.game.stride,"airborne":stage.game.airborne,
@@ -166,16 +184,23 @@ static func snapshot(stage, requested:Array)->Dictionary:
             data.boundsIntersect=first.intersects(second)
     return data
 
-static func matches(key:String,focus:String)->bool:
-    return key==focus or key.begins_with(focus+"/") or key.begins_with(focus+"@")
+# Compiled instances arrive parent first. Parent links also include siblings
+# attached with "parent" whose IDs do not share their owner's path.
+static func scope(stage,focus:String)->Dictionary:
+    var selected:={}
+    if focus.is_empty():return selected
+    for key in stage.spec:
+        if key==focus or key.begins_with(focus+"@") or selected.has(stage.spec[key].get("parent","")):
+            selected[key]=true
+    return selected
 
 # A mixed batch's GPU slots need not match authoring order or numeric suffixes.
 # Two 16-bit words cover Geometry.BATCH_LIMIT, including noncontiguous matches.
-static func batch_mask(ids:PackedStringArray,focus:String,mats:Array)->ShaderMaterial:
+static func batch_mask(ids:PackedStringArray,selection:Dictionary,mats:Array)->ShaderMaterial:
     var bits := Vector2i.ZERO
     var selected := 0
     for i in ids.size():
-        if not matches(ids[i],focus): continue
+        if not selection.has(ids[i]): continue
         if i < 16: bits.x |= 1 << i
         else: bits.y |= 1 << (i-16)
         selected += 1
@@ -207,20 +232,23 @@ static func begin_pass(stage,kind:String,span:float,focus:String)->Dictionary:
         material.set_shader_parameter("mode",mode)
         material.set_shader_parameter("span",maxf(0.01,span))
         mats.append(material)
+    var selection:=scope(stage,focus) if mode==3 else {}
     for draw in stage.container.find_children("*","GeometryInstance3D",true,false):
         saved.overrides.append([draw,draw.material_override])
         if mode!=3:
             draw.material_override=mats[0]
             continue
         if draw.has_meta("batch_ids"):
-            draw.material_override=batch_mask(draw.get_meta("batch_ids"),focus,mats)
+            draw.material_override=batch_mask(draw.get_meta("batch_ids"),selection,mats)
             continue
         var key:String=draw.get_meta("part",draw.get_parent().get_meta("part",""))
         if draw is MultiMeshInstance3D and focus.begins_with(key+"@") and stage.spec.has(focus):
             var single:ShaderMaterial=mats[0].duplicate()
             single.set_shader_parameter("index",int(focus.rsplit("@",true,1)[1]))
             draw.material_override=single
-        else:draw.material_override=mats[1 if matches(key,focus) else 0]
+        else:
+            var any_match:bool=selection.has(key) or (draw is MultiMeshInstance3D and selection.has(key+"@0"))
+            draw.material_override=mats[1 if any_match else 0]
     return saved
 
 static func end_pass(saved:Dictionary)->void:

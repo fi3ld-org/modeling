@@ -2,7 +2,8 @@ import { check, finiteJson, id, only, reference, transform } from './checks.ts';
 import type { Collection, Edit, Project } from './types.ts';
 import { validateProject } from './validate.ts';
 import { validateSkin } from './skin.ts';
-import { applyCageEdit } from './controlCage.ts';
+import { applyCageEdit, checkCagePaint } from './controlCage.ts';
+import { applyCageTopologyEdit } from './geometry/index.ts';
 
 export function emptyProject(): Project {
     return {
@@ -34,6 +35,7 @@ export const collections: readonly Collection[] = Object.freeze([
     'clips',
     'textures',
     'scenes',
+    'takes',
 ]);
 
 function settings(project: Project, step: Extract<Edit, { op: 'scene' | 'model' }>) {
@@ -73,11 +75,14 @@ export function editProject(project: Project, edits: readonly Edit[]): Project {
                     'edit'
                 );
                 check(collections.includes(step.collection), 'collection');
-                const table: Record<string, unknown> = next[step.collection];
+                const table: Record<string, unknown> =
+                    step.collection === 'takes' ? (next.takes ??= {}) : next[step.collection];
                 if (step.op === 'put') table[step.id] = step.value;
                 else {
                     check(Object.hasOwn(table, step.id), 'unknown item ' + step.id);
                     delete table[step.id];
+                    if (step.collection === 'takes' && !Object.keys(table).length)
+                        delete next.takes;
                     if (step.collection === 'meshes' && next.levels) {
                         delete next.levels[step.id];
                         if (!Object.keys(next.levels).length) delete next.levels;
@@ -162,6 +167,14 @@ export function editProject(project: Project, edits: readonly Edit[]): Project {
             case 'cage':
                 applyCageEdit(next, step);
                 break;
+            case 'cutLoop':
+            case 'extendQuads': {
+                const mesh = reference(step.id, next.meshes, 'mesh');
+                check(mesh.kind === 'cage', 'control cage');
+                checkCagePaint(next, step.id);
+                next.meshes[step.id] = applyCageTopologyEdit(mesh, step);
+                break;
+            }
             case 'modifier':
             case 'removeModifier': {
                 only(

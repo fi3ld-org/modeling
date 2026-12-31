@@ -103,6 +103,63 @@ unit square per face. Bilinear interpolation refines each chart independently. U
 retain smooth normals across uncreased edges. A sharp edge can have continuous UVs. Controls
 remain shared across all of these render copies.
 
+### Cutting and extending controls
+
+`applyCageTopologyEdit(cage, edit)` returns a new cage. The input stays unchanged if the
+operation succeeds or fails. The edit's `id` names the mesh in a project. Apply these edits
+to the source controls before inspecting or painting IDs on the evaluated mesh.
+
+```ts
+import { applyCageTopologyEdit, buildMesh, type Cage } from '@fi3ld-org/modeling/geometry';
+
+const plate: Cage = {
+    kind: 'cage',
+    positions: [0, 0, 0, 4, 0, 0, 4, 2, 0, 0, 2, 0],
+    quads: [0, 1, 2, 3],
+    levels: 2,
+};
+const divided = applyCageTopologyEdit(plate, {
+    op: 'cutLoop',
+    id: 'plate',
+    edge: [0, 1],
+    fractions: [0.25, 0.75],
+});
+const raised = applyCageTopologyEdit(divided, {
+    op: 'extendQuads',
+    id: 'plate',
+    quads: [1],
+    inset: 0.1,
+    distance: 0.4,
+    sharp: true,
+});
+const mesh = buildMesh(raised);
+```
+
+`cutLoop` follows opposite edges in both directions until it reaches open ends or completes
+a circuit. Specify 1 to 16 strictly increasing `fractions` between zero and one, measured
+from the first endpoint of `edge`. The default is one midpoint. Every crossed edge gets a
+single shared sequence of points, including at a UV seam. The two sides interpolate their
+own corner UVs. Existing creases continue through the inserted points. A strip crossing the
+same panel on both axes makes a bilinear grid.
+
+The child containing corner zero keeps its source quad ID. Other children follow all the
+old quads, in source face order and then in rows, advancing along the first edge of each
+source face. In the example the left, middle and right panels have IDs 0, 1 and 2.
+
+`extendQuads` translates 1 to 256 edge-connected quads along their area-weighted normal
+by a signed `distance`. A curved patch can be extended if each panel still faces forward
+and its outlines do not cross in projection. An optional positive `inset` first offsets a
+single convex planar outline inward in local units. Set the distance to zero for a rim
+alone. Inward travel on a closed part must stop before the opposite extent. Check clearance
+against nearby surfaces separately, especially on concave parts.
+
+The moving cap keeps its face IDs and UVs. Interior points move in their existing slots.
+Original perimeter points remain at the base. New controls, rim panels and walls append
+to the cage. A separate chart runs once around each perimeter and spans the rim and wall.
+Interior creases move with the cap. A perimeter crease continues on each new ring.
+`sharp: true` creases all ring and connecting edges, keeping a hard profile through further
+subdivision. The default allows new edges to round.
+
 ## Modifiers
 
 The optional `modifiers` array is evaluated in order. All operations keep the input untouched.

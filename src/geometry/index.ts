@@ -8,6 +8,7 @@ export type {
     Bounds,
     Brush,
     Cage,
+    CageTopologyEdit,
     Geometry,
     Mesh,
     MeshEstimate,
@@ -25,6 +26,7 @@ export type {
     TopologySelector,
 } from './types.ts';
 export { MAX_TRIANGLES, MAX_VERTICES } from './validation.ts';
+export { applyCageTopologyEdit } from './cageEdit.ts';
 export { inspectMesh } from './inspect.ts';
 export { pickMesh } from './pick.ts';
 export { inspectTopology, prepareTopology } from './query.ts';

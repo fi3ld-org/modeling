@@ -33,7 +33,7 @@ export function packedMesh(m: CompiledMesh) {
 }
 export type PackedProject<Reuse extends null = never> = Pick<
     CompiledProject,
-    'entry' | 'materials'
+    'entry' | 'materials' | 'takes'
 > & {
     scenes: Record<
         string,
@@ -73,6 +73,7 @@ export function packProject(
 ): PackedProject<null> {
     return {
         entry: p.entry,
+        ...(p.takes && { takes: p.takes }),
         scenes: !acknowledged
             ? p.scenes
             : Object.fromEntries(

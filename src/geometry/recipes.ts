@@ -69,7 +69,6 @@ export function planShape(recipe: Geometry): Plan {
     }
     switch (recipe.kind) {
         case 'cage':
-            shape('positions quads levels creases cornerUVs');
             return planCage(recipe);
         case 'box': {
             shape('size bevel segments');

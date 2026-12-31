@@ -3,6 +3,7 @@ extends RefCounted
 # One bounded viewport image for one pose, a timeline, an orbit or a replay. Resize each
 # tile before moving to the next pose, so only one full render is ever retained.
 const Observation=preload("res://observation.gd")
+const Framing=preload("res://framing.gd")
 const MAX_BYTES:=1572864
 
 class Sheet:
@@ -116,6 +117,11 @@ static func take(stage,command:Dictionary)->Dictionary:
     var total:=maxi(1,maxi(times.size(),orbit))
     var sheet:=Sheet.new(total)
     var camera:Camera3D=stage.camera
+    var framing:Framing
+    if command.has("fit"):
+        framing=Framing.new()
+        if not framing.apply(stage,command.fit,total):
+            return {"error":"Choose a visible node with drawable geometry."}
     var eye:=camera.position
     var target:Vector3=stage.pivot
     var state:={}
@@ -128,6 +134,10 @@ static func take(stage,command:Dictionary)->Dictionary:
         if (orbit and i==0) or (not orbit and i==total-1):
             state=Observation.snapshot(stage,command.get("nodes",[]))
             if command.has("pixel"):state.hit=Observation.pick(stage,command.pixel)
-    if orbit:stage.face(eye,target)
+            if command.has("pixels"):state.hits=Observation.picks(stage,command.pixels)
+    if framing:
+        state.fit=framing.result
+        framing.restore(stage)
+    elif orbit:stage.face(eye,target)
     Observation.end_pass(overrides)
     return finish(sheet,command,state)

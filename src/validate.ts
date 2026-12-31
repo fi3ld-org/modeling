@@ -14,6 +14,7 @@ import { estimateMesh } from './geometry/index.ts';
 import { validateLevels } from './levels.ts';
 import { validateRig } from './rig.ts';
 import { validateSkin } from './skin.ts';
+import { validateTakes } from './take.ts';
 import type {
     Body,
     Camera,
@@ -365,7 +366,7 @@ export function validateProject(input: unknown): asserts input is Project {
     finiteJson(input);
     only(
         input,
-        'format version entry meshes materials textures models clips scenes levels skins',
+        'format version entry meshes materials textures models clips scenes levels skins takes',
         'document'
     );
     const p = input as Project;
@@ -488,6 +489,7 @@ export function validateProject(input: unknown): asserts input is Project {
     }
     for (const name of dictionary(p.scenes, 32, 'scenes')) sceneData(p.scenes[name], p);
     reference(p.entry, p.scenes, 'entry scene');
+    if (p.takes !== undefined) validateTakes(p.takes, p.scenes);
     const costs = new Map<string, number[]>();
     const count = (m: Model, depth: number): number[] => {
         check(depth < 13, 'model cycle or depth');

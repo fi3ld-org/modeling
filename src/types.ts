@@ -2,6 +2,8 @@ import type { Geometry, Modifier, Point3 } from './geometry/types.ts';
 import type { LevelRequest } from './levels.ts';
 import type { SkinBinding } from './skin.ts';
 import type { CageEdit } from './controlCage.ts';
+import type { CageTopologyEdit } from './geometry/index.ts';
+import type { Take } from './take.ts';
 
 export type Vec3 = Point3;
 export type Transform = { position?: Vec3; rotation?: Vec3; scale?: Vec3 };
@@ -154,6 +156,7 @@ export type Project = {
     meshes: Record<string, Geometry | Solid>;
     levels?: Record<string, LevelRequest[]>;
     skins?: Record<string, SkinBinding>;
+    takes?: Record<string, Take>;
     materials: Record<string, Material>;
     textures: Record<string, Texture>;
     models: Record<string, Model>;
@@ -167,6 +170,7 @@ export type Collection = Exclude<
 type SceneSettings = Omit<Scene, 'nodes'>;
 export type Edit =
     | CageEdit
+    | CageTopologyEdit
     | { op: 'put' | 'remove'; collection: Collection; id: string; value?: unknown }
     | {
           op: 'scene';

@@ -140,6 +140,18 @@ export type Cage = {
     modifiers?: Modifier[];
 };
 
+/** Structural edits address the authored controls, before subdivision or mesh modifiers. */
+export type CageTopologyEdit =
+    | { op: 'cutLoop'; id: string; edge: [number, number]; fractions?: number[] }
+    | {
+          op: 'extendQuads';
+          id: string;
+          quads: number[];
+          distance: number;
+          inset?: number;
+          sharp?: boolean;
+      };
+
 type Shape =
     | Cage
     | { kind: 'box'; size: Point3; bevel?: number; segments?: number }

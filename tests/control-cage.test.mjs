@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+    applyCageTopologyEdit,
     buildMesh,
     cageAtTriangle,
     editProject,
@@ -160,6 +161,57 @@ test('do not return panel identities after a topology change or accidentally rem
         },
     };
     assert.throws(() => editProject(p, [command({ levels: 1 })]), /painted weights/);
+    for (const edit of [
+        { op: 'cutLoop', id: 'deck', edge: [0, 1] },
+        { op: 'extendQuads', id: 'deck', quads: [0], distance: 1 },
+    ])
+        assert.throws(() => editProject(p, [edit]), /painted weights/);
     const q = editProject(p, [{ op: 'removeSkin', id: 'deck' }, command({ levels: 1 })]);
     assert.equal(q.meshes.deck.levels, 1);
+});
+
+test('control topology edits compose in a single batch and protect selections on the old surface', () => {
+    const p = pair();
+    const cut = { op: 'cutLoop', id: 'deck', edge: [0, 1], fractions: [0.3, 0.7] };
+    const extend = {
+        op: 'extendQuads',
+        id: 'deck',
+        quads: [1],
+        distance: 0.6,
+        inset: 0.1,
+        sharp: true,
+    };
+    const changed = editProject(p, [cut, extend]);
+    assert.equal(inspectCage(changed.meshes.deck).total, 12);
+    assert.equal(inspectCage(p.meshes.deck).total, 2);
+    const mesh = buildMesh(readProject(JSON.stringify(changed)).meshes.deck);
+    const hit = pickMesh(mesh, [0.44, 0.075, 4], [0, 0, -1]);
+    assert.ok(hit.point[2] > 0.59);
+    assert.equal(cageAtTriangle(changed.meshes.deck, hit.triangle).id, 1);
+    assert.throws(() => editProject(p, [cut, { ...extend, quads: [77] }]));
+    assert.deepEqual(p, pair());
+    const op = { op: 'modifier', id: 'deck' };
+    for (const value of [
+        { kind: 'projectUV', projection: 'planar', faces: [0] },
+        {
+            kind: 'transformSelection',
+            selection: { kind: 'face', ids: [0] },
+            translation: [0, 0, 0.1],
+        },
+    ]) {
+        const selected = editProject(p, [{ ...op, value }]);
+        assert.throws(() => applyCageTopologyEdit(selected.meshes.deck, cut), /cage topology/);
+        for (const edit of [cut, extend, command({ levels: 3 })])
+            assert.throws(() => editProject(selected, [edit]), /cage topology/);
+        assert.deepEqual(
+            editProject(selected, [{ op: 'removeModifier', id: 'deck', index: 0 }, cut, extend]),
+            changed
+        );
+    }
+    const projected = editProject(p, [
+        { ...op, value: { kind: 'projectUV', projection: 'planar' } },
+        cut,
+        extend,
+    ]);
+    assert.equal(projected.meshes.deck.modifiers[0].kind, 'projectUV');
 });
