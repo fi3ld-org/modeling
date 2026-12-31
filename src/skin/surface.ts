@@ -42,7 +42,10 @@ export function validateSurface(value: unknown, count: number) {
     }
 }
 
-function setup(graph: Topology, anchors: Capsule[], surface: Surface) {
+export const MAX_SURFACE_WORK = 32_000_000;
+
+/** Reuse the same graph estimate across standalone and linked bindings. */
+export function surfaceWork(graph: Topology, anchors: Capsule[], surface: Surface) {
     const vertices = graph.points.length;
     const edges = graph.adjacent.reduce((sum, row) => sum + row.length, 0) / 2;
     const explicit = new Map(surface.seeds?.map(({ bone, vertices }) => [bone, vertices]));
@@ -54,7 +57,12 @@ function setup(graph: Topology, anchors: Capsule[], surface: Surface) {
     const cost =
         vertices * 2 * samples +
         anchors.length * ((vertices + 2 * edges) * (1 + (surface.smooth ?? 4)) + 2 * vertices);
-    const budget = { remaining: 32_000_000 - cost };
+    return { vertices, edges, explicit, cost };
+}
+
+function setup(graph: Topology, anchors: Capsule[], surface: Surface) {
+    const { vertices, edges, explicit, cost } = surfaceWork(graph, anchors, surface);
+    const budget = { remaining: MAX_SURFACE_WORK - cost };
     check(
         vertices * anchors.length <= 1_048_576 && budget.remaining >= 0,
         'skin surface work budget'

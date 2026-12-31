@@ -4,6 +4,9 @@ import { checkedProject } from './validate.ts';
 import { editProject, emptyProject } from './project.ts';
 import { compileProject, type CompileOptions } from './compile.ts';
 import { texturePixels } from './texture.ts';
+import { localOverrides, skinDonor } from './skin/linked.ts';
+import { checkAnchors } from './skin/resolve.ts';
+import type { SkinBinding } from './skin.ts';
 import {
     transferSkin,
     validateTransferSkinOptions,
@@ -32,6 +35,7 @@ export type SurfaceEdit =
           from: string;
           to: string;
           preserve?: boolean;
+          linked?: boolean;
           options?: TransferSkinOptions;
       }
     | {
@@ -108,21 +112,44 @@ async function makeAsset(
     options: CompileOptions
 ): Promise<{ put: Edit; result: SurfaceResult }> {
     if (step.op === 'transferSkin') {
-        only(step, 'op from to preserve options', 'skin transfer');
-        const { from, to, preserve = false } = step;
+        only(step, 'op from to preserve linked options', 'skin transfer');
+        const { from, to, preserve = false, linked = false } = step;
         id(from);
         id(to);
         check(from !== to, 'choose a different skin recipient');
         check(typeof preserve === 'boolean', 'skin transfer preservation');
+        check(typeof linked === 'boolean', 'skin transfer link');
         if ('options' in step) validateTransferSkinOptions(step.options);
-        const donor = reference(from, p.skins ?? {}, 'skin donor');
-        const current = p.skins?.[to];
-        check(!current || preserve, 'use preserve:true to keep existing skin paint');
+        const skins = p.skins ?? {};
+        const donor = skinDonor(skins, from);
+        const previous = skins[to];
+        check(!previous || preserve, 'use preserve:true to keep existing skin paint');
+        // A linked recipient owns only its local strokes. Do not freeze
+        // generated values into the protected paint on a repeat transfer.
+        let current: SkinBinding | undefined;
+        let settings = step.options;
+        if (previous && 'from' in previous) {
+            const old = skinDonor(skins, previous.from);
+            checkAnchors(old, donor);
+            settings ??= previous.options;
+            current = localOverrides({ ...previous, options: settings }, old);
+        } else current = previous;
         const { source, target } = await meshPair(p, from, to, options);
         options.signal?.throwIfAborted();
-        const { binding, report } = transferSkin(source, target, donor, step.options, current);
+        const { binding, report } = transferSkin(source, target, donor, settings, current);
         return {
-            put: { op: 'skin', id: to, value: binding },
+            put: {
+                op: 'skin',
+                id: to,
+                value: linked
+                    ? {
+                          from,
+                          ...(settings && { options: settings }),
+                          ...(previous?.paint && { paint: previous.paint }),
+                          ...(previous?.surface && { surface: previous.surface }),
+                      }
+                    : binding,
+            },
             result: { op: step.op, id: to, diagnostics: report },
         };
     }

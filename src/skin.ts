@@ -1,9 +1,11 @@
 import { check, numbers, only, record, vector } from './checks.ts';
 import { pointKey } from './geometry/math.ts';
-import { checkMesh, MAX_VERTICES } from './geometry/validation.ts';
+import { checkMesh } from './geometry/validation.ts';
+import { readStrokes, SLOTS } from './skin/paint.ts';
 import type { Mesh, Point3 } from './geometry/types.ts';
 import { capsule, distance2, type Capsule } from './skin/capsule.ts';
 import { bindSurface, validateSurface } from './skin/surface.ts';
+import type { TransferSkinOptions } from './skin/transfer.ts';
 
 export type SkinBinding = {
     bones: { start: Point3; end?: Point3; radius: number }[];
@@ -11,6 +13,25 @@ export type SkinBinding = {
     /** Opt in to binding along welded mesh paths. Explicit seeds replace a bone's automatic seeds. */
     surface?: { smooth?: number; seeds?: { bone: number; vertices: number[] }[] };
 };
+
+/** Links keep only local overrides. Donor bones and generated weights stay derived. */
+export type LinkedSkin = Pick<SkinBinding, 'paint' | 'surface'> & {
+    from: string;
+    options?: TransferSkinOptions;
+};
+export type SkinDefinition = SkinBinding | LinkedSkin;
+
+/** Read the joint layout from a validated document, without materializing a transfer. */
+export function skinBoneCount(
+    skins: Record<string, SkinDefinition> | undefined,
+    name: string
+): number | undefined {
+    if (!skins || !Object.hasOwn(skins, name)) return;
+    const binding = skins[name];
+    const donor = 'from' in binding ? skins?.[binding.from] : binding;
+    check(donor && 'bones' in donor, 'skin link requires a direct donor');
+    return donor.bones.length;
+}
 
 export type SkinReport = {
     vertices: number;
@@ -37,38 +58,8 @@ export type SkinWeights = {
     report?: SkinReport;
 };
 
-const SLOTS = 4;
-const MAX_PAINTED = 4096;
 const MAX_PAIRS = 8_000_000;
 const LIMIT = 100_000;
-
-type Influence = [bone: number, weight: number];
-
-function distribution(input: unknown, count: number) {
-    check(
-        Array.isArray(input) && input.length >= 1 && input.length <= SLOTS,
-        'skin influence count'
-    );
-    const result: Influence[] = [];
-    for (const pair of input) {
-        check(Array.isArray(pair) && pair.length === 2, 'skin influence pair');
-        const [bone, weight] = pair;
-        check(Number.isInteger(bone) && bone >= 0 && bone < count, 'skin bone index');
-        check(!result.some(([i]) => i === bone), 'duplicate skin influence');
-        check(Number.isFinite(weight) && weight > 0, 'positive skin weight');
-        result.push([bone, weight]);
-    }
-    result.sort(([i, a], [j, b]) => b - a || i - j);
-    // Relative weights can be arbitrarily large or small. Scale before summing to prevent
-    // overflow, and refuse a painted influence that would vanish at render precision.
-    const max = result[0][1];
-    const total = result.reduce((sum, [, w]) => sum + w / max, 0);
-    for (const entry of result) {
-        entry[1] = Math.fround(entry[1] / max / total);
-        check(entry[1] > 0, 'skin weight underflows float32');
-    }
-    return result;
-}
 
 function readBinding(value: unknown) {
     record(value, 'skin');
@@ -82,24 +73,7 @@ function readBinding(value: unknown) {
         if (bone.end !== undefined) vector(bone.end, 3, -LIMIT, LIMIT);
         numbers(bone.radius, 0.00001, LIMIT, 'skin radius');
     }
-    check(Array.isArray(paint) && paint.length <= MAX_PAINTED, 'skin paint count');
-    const overrides = new Map<number, Influence[]>();
-    for (const stroke of paint) {
-        only(stroke, 'vertices weights', 'skin paint');
-        const { vertices, weights } = stroke;
-        check(
-            Array.isArray(vertices) && vertices.length >= 1 && vertices.length <= 256,
-            'skin stroke size'
-        );
-        check(overrides.size + vertices.length <= MAX_PAINTED, 'skin paint budget');
-        const entries = distribution(weights, bones.length);
-        for (const id of vertices) {
-            check(Number.isInteger(id) && id >= 0 && id < MAX_VERTICES, 'skin vertex ID');
-            check(!overrides.has(id), 'duplicate painted vertex');
-            overrides.set(id, entries);
-        }
-    }
-    return overrides;
+    return readStrokes(paint, bones.length);
 }
 
 /** Validate a binding independently of the final mesh. */

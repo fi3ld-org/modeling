@@ -36,14 +36,13 @@ function edge(a: number, b: number) {
 }
 
 export function checkCagePaint(project: Project, id: string) {
+    const binding = project.skins?.[id];
     check(
-        !project.skins?.[id]?.paint?.length,
-        'reset painted weights before changing cage topology'
+        !binding || !('from' in binding) || !binding.options?.vertices?.length,
+        'reset linked skin selection before changing cage topology'
     );
-    check(
-        !project.skins?.[id]?.surface?.seeds?.length,
-        'reset surface seeds before changing cage topology'
-    );
+    check(!binding?.paint?.length, 'reset painted weights before changing cage topology');
+    check(!binding?.surface?.seeds?.length, 'reset surface seeds before changing cage topology');
 }
 
 // Called inside editProject after cloning the batch. Keep control IDs stable,

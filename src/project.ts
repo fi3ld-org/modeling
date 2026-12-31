@@ -1,8 +1,9 @@
-import { check, finiteJson, id, only, reference, transform } from './checks.ts';
+import { check, finiteJson, id, only, record, reference, transform } from './checks.ts';
 import type { Collection, Edit, Project } from './types.ts';
 import { validateProject, checkedProject } from './validate.ts';
 import { realizeModel } from './generators.ts';
 import { validateSkin } from './skin.ts';
+import { readStrokes } from './skin/paint.ts';
 import { applyCageEdit, checkCagePaint } from './controlCage.ts';
 import { localModel } from './instances.ts';
 import {
@@ -219,8 +220,9 @@ export function editProject(project: Project, edits: readonly Edit[]): Project {
             case 'paint': {
                 only(step, 'op id vertices weights', 'skin paint');
                 const binding = next.skins?.[step.id];
-                check(binding, 'missing skin');
-                validateSkin(binding);
+                record(binding, 'missing skin');
+                if ('from' in binding) readStrokes(binding.paint ?? [], 64);
+                else validateSkin(binding);
                 check(
                     Array.isArray(step.vertices) &&
                         step.vertices.length > 0 &&

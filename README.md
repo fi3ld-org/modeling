@@ -526,6 +526,16 @@ required corrections normally aborts the transaction. Choose
 substitution. Review the counts and errors in `generated.diagnostics`
 and inspect the [transfer tests](tests/transfer-skin-pose.test.mjs).
 
+Add `linked:true` to `transferSkin` to save a live recipe in the same project.
+The recipient's binding stores `from`, optional settings and explicitly painted
+overrides. Editing the donor shape, weights, anchors or recipient rest mesh
+recomputes the result. Inspect `compiled.meshes.coat.transfer` for current
+diagnostics. Changing only a pose or camera reuses the fitted mesh. Up to
+eight garments may reference direct donors. A link cannot be used as a
+donor. To detach a fitted mesh, repeat the transfer from its source with
+`preserve:true` and omit `linked`. This writes the current corrections as
+ordinary paint. A saved file always contains all its donors.
+
 Motion on player descendants can follow movement. For a walking cycle,
 use `{property: 'rotation', wave: 'sin', driver: 'stride', period: 1.8, amount: [0.4,0,0]}`.
 The period and delay use distance traveled. The stride fades at rest.

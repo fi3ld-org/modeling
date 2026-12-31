@@ -1,4 +1,4 @@
-import { cross, dot, edgeKey, offset } from './math.ts';
+import { dot, edgeKey, offset, renderedNormal } from './math.ts';
 import { vertex, weldForShading } from './surface.ts';
 import { previous, setPoints, topology, verifyTopology } from './topology.ts';
 import { measure, requireValue } from './validation.ts';
@@ -29,20 +29,6 @@ function odd(t: Topology, i: number, a: number, b: number): Point3 {
     if (j === -1) return offset([0, 0, 0], sum, 0.5);
     const across = offset(t.points[t.corners[previous(i)]], t.points[t.corners[previous(j)]]);
     return offset(offset([0, 0, 0], sum, 3 / 8), across, 1 / 8);
-}
-
-/** A linear split may round a midpoint outside a thin source triangle at renderer precision. */
-function renderedNormal(p: number[], indices: number[], i: number): Point3 {
-    const a = 3 * indices[i],
-        b = 3 * indices[i + 1],
-        c = 3 * indices[i + 2];
-    const x = Math.fround(p[a]),
-        y = Math.fround(p[a + 1]),
-        z = Math.fround(p[a + 2]);
-    return cross(
-        [Math.fround(p[b]) - x, Math.fround(p[b + 1]) - y, Math.fround(p[b + 2]) - z],
-        [Math.fround(p[c]) - x, Math.fround(p[c + 1]) - y, Math.fround(p[c + 2]) - z]
-    );
 }
 
 /** Each render edge gets one midpoint. Unknown charts may split every edge. */
@@ -97,6 +83,7 @@ export function subdivide(out: Surface, loop: boolean, source?: Topology) {
             ca = midpoint(c, a, i + 2);
         out.indices.push(a, ab, ca, ab, b, bc, ca, bc, c, ab, bc, ca);
         if (!t) {
+            // A rounded midpoint can fall outside a thin source triangle.
             const before = renderedNormal(positions, indices, i);
             for (let child = out.indices.length - 12; child < out.indices.length; child += 3) {
                 requireValue(

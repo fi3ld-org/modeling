@@ -15,7 +15,7 @@ const u32 = (n) => {
 const tag = (name, type, data) =>
     Buffer.concat([Buffer.from(name + '\0' + type + '\0'), u32(data.length), data]);
 
-function frame(compression) {
+function frame(compression, version = 2, nameLength = 0) {
     const channels = Buffer.alloc(73);
     for (let i = 0; i < 4; i++) {
         channels[18 * i] = 'ABGR'.charCodeAt(i);
@@ -24,7 +24,8 @@ function frame(compression) {
     }
     const header = Buffer.concat([
         u32(20000630),
-        u32(2),
+        u32(version),
+        ...(nameLength ? [tag('x'.repeat(nameLength), 'string', Buffer.of(65))] : []),
         tag(
             'dataWindow',
             'box2i',
@@ -83,6 +84,21 @@ test('standalone linear plate to tagged sRGB, with ZIP, single-line ZIP and unco
         );
         assert.deepEqual(source, before);
     }
+});
+test('flat reference plates accept only version two and its optional long-name flag', () => {
+    const show = (v, n) => displayPng(frame(3, v, n), width, height, 'filmic');
+    const reference = show(2, 31);
+    assert.deepEqual(show(0x402, 255), reference);
+    for (const [v, n] of [
+        [2, 32],
+        [0x402, 256],
+        [3, 0],
+        [0x202, 0],
+        [0x802, 0],
+        [0x1002, 0],
+        [0x602, 0],
+    ])
+        assert.throws(() => show(v, n));
 });
 test('mismatched and incomplete frames cannot pass for a renderer result', () => {
     const source = frame(3);

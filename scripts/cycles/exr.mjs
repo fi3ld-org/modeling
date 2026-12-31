@@ -8,12 +8,16 @@ function expect(ok) {
 }
 
 function header(bytes, width, height) {
-    expect(bytes.readUInt32LE(0) === 20000630 && bytes.readUInt32LE(4) === 2);
+    // Blender may set the long-name flag even for plain RGBA plates.
+    // Tiled, deep and multipart streams still require a different layout.
+    const version = bytes.readUInt32LE(4);
+    expect(bytes.readUInt32LE(0) === 20000630 && (version === 2 || version === 0x402));
+    const maxName = version === 2 ? 31 : 255;
     const attrs = new Map();
     let offset = 8;
     const word = () => {
         const end = bytes.indexOf(0, offset);
-        expect(end >= offset && end - offset <= 31);
+        expect(end >= offset && end - offset <= maxName);
         const text = bytes.toString('latin1', offset, end);
         offset = end + 1;
         return text;

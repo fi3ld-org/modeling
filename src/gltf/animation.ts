@@ -3,6 +3,7 @@ import type { Channel, Stage } from '../compile.ts';
 import type { Vec3 } from '../types.ts';
 import type { Binary } from './binary.ts';
 import type { ShapeNode } from './shapes.ts';
+import type { CameraSamples } from './camera.ts';
 
 /** From Godot's YXZ Euler transform to a glTF quaternion in XYZW order. */
 export function quaternion([x, y, z]: Vec3) {
@@ -32,6 +33,36 @@ export function lookAt(position: Vec3, target: Vec3) {
     return quaternion([pitch, yaw, roll]);
 }
 
+/** Match motion.gd's interpolation in local key time. */
+export function vectorAt(track: Channel, index: number, t: number): Vec3 {
+    const out: Vec3 = [0, 0, 0];
+    writeCurve(track, index, t, out, 3, 0);
+    return out;
+}
+
+function writeCurve(
+    track: Channel,
+    index: number,
+    t: number,
+    out: number[],
+    width: number,
+    offset = out.length
+) {
+    const { keys, interpolation } = track;
+    const a = keys[index],
+        b = keys[index + 1];
+    const p = keys[Math.max(0, index - 1)],
+        n = keys[Math.min(keys.length - 1, index + 2)];
+    const smooth = interpolation === 'cubic' || interpolation === 'smooth';
+    const f = smooth ? t * t * (3 - 2 * t) : t;
+    for (let k = 1; k <= width; k++) {
+        let value = a[k] + f * (b[k] - a[k]);
+        if (interpolation === 'cubic')
+            value += 0.5 * t * (1 - t) * ((1 - t) * (b[k] - p[k]) - t * (n[k] - a[k]));
+        out[offset++] = value;
+    }
+}
+
 /** glTF interpolates rotations on the shortest arc. Sample within a span so full turns survive. */
 function rotationSamples(track: Channel) {
     const times: number[] = [],
@@ -51,9 +82,7 @@ function rotationSamples(track: Channel) {
     write(Math.fround(keys[0][0]), [keys[0][1], keys[0][2], keys[0][3]]);
     for (let i = 1; i < keys.length; i++) {
         const a = keys[i - 1],
-            b = keys[i],
-            p = keys[Math.max(0, i - 2)],
-            n = keys[Math.min(i + 1, keys.length - 1)];
+            b = keys[i];
         const delta = Math.abs(b[1] - a[1]) + Math.abs(b[2] - a[2]) + Math.abs(b[3] - a[3]);
         const smooth = interpolation === 'cubic' || interpolation === 'smooth';
         const steps =
@@ -65,24 +94,35 @@ function rotationSamples(track: Channel) {
             const time = Math.fround(a[0] + t * (b[0] - a[0]));
             if (j < steps && (time <= times[times.length - 1] || time >= Math.fround(b[0])))
                 continue;
-            const angles: Vec3 = [0, 0, 0];
-            for (let k = 1; k <= 3; k++) {
-                const f = smooth ? t * t * (3 - 2 * t) : t;
-                angles[k - 1] = a[k] + f * (b[k] - a[k]);
-                if (interpolation === 'cubic') {
-                    angles[k - 1] +=
-                        0.5 * t * (1 - t) * ((1 - t) * (b[k] - p[k]) - t * (n[k] - a[k]));
-                }
-            }
-            write(time, angles);
+            write(time, vectorAt(track, i - 1, t));
         }
     }
     return { times, values, cubic: false };
 }
 
-function vectorSamples(track: Channel, width: number) {
+function curved(track: Channel) {
+    return (
+        track.keys.length > 1 &&
+        (track.interpolation === 'smooth' || track.interpolation === 'cubic')
+    );
+}
+
+// Bound the entire added grid before allocating sample buffers. Count each
+// candidate even when its float32 time will coincide with an authored key.
+function gridCost(track: Channel, width: number, rate: number) {
+    let end = -1;
+    for (const key of track.keys) {
+        const time = Math.fround(key[0]);
+        check(time >= 0 && time <= 86400 && time > end, 'glTF key times');
+        end = time;
+    }
+    const start = Math.fround(track.keys[0][0]);
+    return (Math.ceil(end * rate) - Math.floor(start * rate) - 1) * (width + 1);
+}
+
+function vectorSamples(track: Channel, width: number, rate?: number) {
     const { keys, interpolation } = track;
-    const cubic = keys.length > 1 && (interpolation === 'smooth' || interpolation === 'cubic');
+    const cubic = !rate && curved(track);
     const times: number[] = [],
         values: number[] = [];
     for (let i = 0; i < keys.length; i++) {
@@ -90,7 +130,8 @@ function vectorSamples(track: Channel, width: number) {
             cur = keys[i],
             next = keys[Math.min(keys.length - 1, i + 1)];
         check(cur.length === width + 1, 'glTF key width');
-        times.push(Math.fround(cur[0]));
+        const start = Math.fround(cur[0]);
+        times.push(start);
         const tangent = (dt: number) => {
             for (let k = 1; k <= width; k++) {
                 const value = dt && interpolation === 'cubic' ? (next[k] - prev[k]) / (2 * dt) : 0;
@@ -102,6 +143,17 @@ function vectorSamples(track: Channel, width: number) {
         if (cubic) tangent(Math.fround(cur[0]) - Math.fround(prev[0]));
         for (let k = 1; k <= width; k++) values.push(cur[k]);
         if (cubic) tangent(Math.fround(next[0]) - Math.fround(cur[0]));
+        if (rate) {
+            const end = Math.fround(next[0]);
+            // Sample on the common clip clock, preserving off-grid source keys.
+            // At late times more than one tick can round to the same instant.
+            for (let tick = Math.floor(start * rate) + 1; tick < end * rate; tick++) {
+                const time = Math.fround(tick / rate);
+                if (time <= times[times.length - 1] || time >= end) continue;
+                times.push(time);
+                writeCurve(track, i, (time - start) / (end - start), values, width);
+            }
+        }
     }
     return { times, values, cubic };
 }
@@ -110,16 +162,34 @@ export function animation(
     stage: Stage,
     ids: Map<string, number>,
     shapeNodes: Map<string, ShapeNode>,
-    bin: Binary
+    bin: Binary,
+    camera?: CameraSamples,
+    sampleRate?: number
 ) {
     const channels: object[] = [],
         samplers: object[] = [];
     // Instantiated models share their original key arrays. Reuse the binary sampler,
     // keeping only the target channel per instance.
-    const cached = new Map<Channel['keys'], { key: string; sampler: number }>();
+    const cached = new Map<Channel['keys'], Map<string, number>>();
+    const plan: { track: Channel; width: number; rate?: number }[] = [];
+    let remaining = 1_048_576; // 4 MiB of extra float32 times and values per animation
+    function sample(
+        times: number[],
+        values: number[],
+        type: 'SCALAR' | 'VEC3' | 'VEC4',
+        interpolation: string
+    ) {
+        check(times[0] >= 0 && times.every((t, i) => !i || t > times[i - 1]), 'glTF key times');
+        const input = bin.accessor(times, 'SCALAR', undefined, {
+            min: [times[0]],
+            max: [times[times.length - 1]],
+        });
+        const output = bin.accessor(values, type);
+        return samplers.push({ input, output, interpolation }) - 1;
+    }
     for (const track of stage.channels) {
         const pivot = ids.get(track.node);
-        if (pivot === undefined || track.node === 'camera' || track.property === 'target') continue;
+        if (pivot === undefined || track.property === 'target') continue;
         const path = track.property === 'position' ? 'translation' : track.property;
         // A skinned mesh receives shape weights on its drawing node, and
         // transform keys on its pivot. The morph runs in local space first.
@@ -130,14 +200,28 @@ export function animation(
         const width = shape?.count ?? (rotation ? 4 : 3);
         const key =
             path + '-' + width + '-' + track.duration + '-' + (track.interpolation ?? 'linear');
-        const found = cached.get(track.keys);
-        if (found?.key === key) {
-            channels.push({ sampler: found.sampler, target: { node, path } });
-            continue;
+        const variants = cached.get(track.keys) ?? new Map<string, number>();
+        let sampler = variants.get(key);
+        if (sampler === undefined) {
+            const rate = !rotation && curved(track) ? sampleRate : undefined;
+            if (rate) {
+                remaining -= gridCost(track, width, rate);
+                check(
+                    remaining >= 0,
+                    'glTF sample budget, lower sampleRate or shorten the animation'
+                );
+            }
+            sampler = plan.push({ track, width, rate }) - 1;
+            variants.set(key, sampler);
+            cached.set(track.keys, variants);
         }
+        channels.push({ sampler, target: { node, path } });
+    }
+    for (const { track, width, rate } of plan) {
+        const rotation = track.property === 'rotation';
         const { times, values, cubic } = rotation
             ? rotationSamples(track)
-            : vectorSamples(track, width);
+            : vectorSamples(track, width, rate);
         const duration = Math.fround(track.duration);
         if (duration > times[times.length - 1]) {
             times.push(duration);
@@ -146,22 +230,23 @@ export function animation(
                 values.push(...zeros, ...values.slice(-2 * width, -width), ...zeros);
             } else values.push(...values.slice(-width));
         }
-        check(times[0] >= 0 && times.every((t, i) => !i || t > times[i - 1]), 'glTF key times');
-        const input = bin.accessor(times, 'SCALAR', undefined, {
-            min: [times[0]],
-            max: [times[times.length - 1]],
-        });
-        // glTF packs all the weights at a key as consecutive scalars, including
-        // each whole tangent vector before/after the values for CUBICSPLINE.
-        const output = bin.accessor(values, shape ? 'SCALAR' : rotation ? 'VEC4' : 'VEC3');
         const interpolation = cubic
             ? 'CUBICSPLINE'
             : track.interpolation === 'step'
               ? 'STEP'
               : 'LINEAR';
-        const sampler = samplers.push({ input, output, interpolation }) - 1;
-        cached.set(track.keys, { key, sampler });
-        channels.push({ sampler, target: { node, path } });
+        // glTF packs all the weights at a key as consecutive scalars, including
+        // each whole tangent vector before/after the values for CUBICSPLINE.
+        sample(
+            times,
+            values,
+            track.property === 'weights' ? 'SCALAR' : rotation ? 'VEC4' : 'VEC3',
+            interpolation
+        );
+    }
+    if (camera) {
+        const sampler = sample(camera.times, camera.values, 'VEC4', camera.interpolation);
+        channels.push({ sampler, target: { node: ids.get('camera'), path: 'rotation' } });
     }
     return channels.length ? [{ channels, samplers }] : undefined;
 }

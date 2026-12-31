@@ -221,6 +221,14 @@ type Shape =
     | Cage
     | { kind: 'box'; size: Point3; bevel?: number; segments?: number }
     | { kind: 'sphere'; radius: number; segments?: number; rings?: number }
+    | {
+          kind: 'dome';
+          radius: number;
+          radii: Point2;
+          offset?: Point2;
+          segments?: number;
+          rings?: number;
+      }
     | { kind: 'cylinder'; radius: number; height: number; topRadius?: number; segments?: number }
     | { kind: 'torus'; radius: number; tube: number; segments?: number; rings?: number }
     | { kind: 'plane'; size: Point2; segments?: number; rings?: number }

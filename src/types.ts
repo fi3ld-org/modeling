@@ -1,6 +1,6 @@
 import type { Geometry, Modifier, Point3 } from './geometry/types.ts';
 import type { LevelRequest } from './levels.ts';
-import type { SkinBinding } from './skin.ts';
+import type { SkinDefinition } from './skin.ts';
 import type { CageEdit } from './controlCage.ts';
 import type { CageTopologyEdit, CageTransformEdit, QuadOptions } from './geometry/index.ts';
 import type { Stroke } from './ink.ts';
@@ -201,7 +201,7 @@ export type Project = {
     entry: string;
     meshes: Record<string, Geometry | Solid>;
     levels?: Record<string, LevelRequest[]>;
-    skins?: Record<string, SkinBinding>;
+    skins?: Record<string, SkinDefinition>;
     takes?: Record<string, Take>;
     materials: Record<string, Material>;
     textures: Record<string, Texture>;
@@ -251,7 +251,7 @@ export type Edit =
     | { op: 'removeModifier'; id: string; index: number }
     | { op: 'levels'; id: string; value: LevelRequest[] }
     | { op: 'removeLevels'; id: string }
-    | { op: 'skin'; id: string; value: SkinBinding }
+    | { op: 'skin'; id: string; value: SkinDefinition }
     | { op: 'removeSkin'; id: string }
     | { op: 'paint'; id: string; vertices: number[]; weights?: [number, number][] }
     | { op: 'enter'; id: string };

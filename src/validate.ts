@@ -16,7 +16,8 @@ import { INK_BUDGET, validateInk, checkTextureSize } from './ink.ts';
 import { validateLevels } from './levels.ts';
 import { validateRig } from './rig.ts';
 import { validateMorph, validateWeightTrack } from './shapes.ts';
-import { validateSkin } from './skin.ts';
+import { skinBoneCount } from './skin.ts';
+import { MAX_LINKS, validateSkinDefinition } from './skin/linked.ts';
 import { validateTakes } from './take.ts';
 import { validateFinish } from './pbr/index.ts';
 import { validateRaster } from './pbr/raster/index.ts';
@@ -196,9 +197,8 @@ function part(n: Part, p: Project) {
             n.mesh && !n.repeat && !n.body && !n.model,
             'skin needs a single mesh without a body'
         );
-        const binding = p.skins?.[n.mesh];
         check(
-            binding && Array.isArray(n.joints) && n.joints.length === binding.bones.length,
+            Array.isArray(n.joints) && n.joints.length === skinBoneCount(p.skins, n.mesh),
             'skin joint count'
         );
         check(new Set(n.joints).size === n.joints.length, 'duplicate skin joint');
@@ -495,13 +495,14 @@ export function checkedCompilation(input: unknown, pass?: GeneratorPass): Projec
         }
     }
     if (p.skins !== undefined) {
-        let pairs = 0;
+        let pairs = 0,
+            links = 0;
         for (const name of dictionary(p.skins, 256, 'skin settings')) {
             reference(name, p.meshes, 'skin mesh');
             check(!p.levels?.[name], 'remove detail levels before binding a skin');
-            const binding = p.skins[name];
-            validateSkin(binding);
-            pairs += vertexBounds.get(name)! * binding.bones.length;
+            validateSkinDefinition(p.skins, name);
+            if ('from' in p.skins[name]) check(++links <= MAX_LINKS, 'linked skin count');
+            pairs += vertexBounds.get(name)! * skinBoneCount(p.skins, name)!;
             check(pairs <= 8_000_000, 'skin envelope budget');
         }
     }

@@ -1,10 +1,11 @@
-import { check } from './checks.ts';
+import { check, only } from './checks.ts';
 import type { BuiltPart, CompiledProject } from './compile.ts';
 import type { Material, Vec3 } from './types.ts';
 import { bounds } from './geometry/math.ts';
 
 import { Binary, VERTEX, INDEX, png, present } from './gltf/binary.ts';
 import { animation, quaternion, lookAt } from './gltf/animation.ts';
+import { cameraMotion } from './gltf/camera.ts';
 import { skinAttributes, skinBindings } from './gltf/skin.ts';
 import { shapeTargets, type ShapeNode } from './gltf/shapes.ts';
 
@@ -74,11 +75,23 @@ type Node = {
 
 /**
  * Export the visible nodes of one compiled stage, sharing mesh buffers across materials.
- * Includes a fixed camera and one pass of keyed transforms and shape weights. Rotations use up to 16
- * samples per interval. Game rules, physics, shader motion, environment effects, procedural
- * oscillation and camera tracking stay in the editable project.
+ * Includes one pass of keyed transforms, camera motion and shape weights. Game rules,
+ * physics, shader motion, environment effects, procedural oscillation and live camera
+ * tracking stay in the editable project.
+ * Set sampleRate (1–240 Hz) to bake curves for importers that change cubic tangents.
  */
-export function exportGlb(project: CompiledProject, scene: string = project.entry): Uint8Array {
+export function exportGlb(
+    project: CompiledProject,
+    scene: string = project.entry,
+    options: { sampleRate?: number } = {}
+): Uint8Array {
+    only(options, 'sampleRate', 'glTF options');
+    const { sampleRate } = options;
+    if (sampleRate !== undefined)
+        check(
+            Number.isInteger(sampleRate) && sampleRate >= 1 && sampleRate <= 240,
+            'glTF sampleRate'
+        );
     project = {
         ...project,
         meshes: Object.fromEntries(
@@ -233,12 +246,14 @@ export function exportGlb(project: CompiledProject, scene: string = project.entr
               type: 'perspective',
               perspective: { yfov: ((camera.fov ?? 55) * Math.PI) / 180, znear: 0.07, zfar: 4500 },
           };
+    const view = cameraMotion(stage);
+    ids.set('camera', nodes.length);
     roots.push(
         nodes.push({
             name: 'camera',
             camera: 0,
-            translation: camera.position,
-            rotation: lookAt(camera.position, camera.target),
+            translation: view.position,
+            rotation: view.rotation,
         }) - 1
     );
     const sun =
@@ -267,6 +282,6 @@ export function exportGlb(project: CompiledProject, scene: string = project.entr
         cameras: [projection],
         extensionsUsed: [...used],
         extensions: { KHR_lights_punctual: { lights } },
-        animations: animation(stage, ids, shapeNodes, bin),
+        animations: animation(stage, ids, shapeNodes, bin, view.samples, sampleRate),
     });
 }

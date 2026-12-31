@@ -22,6 +22,20 @@ export function cross(a: Point3, b: Point3): Point3 {
     return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 }
 
+/** Unnormalized face normal after quantizing positions to the renderer's precision. */
+export function renderedNormal(p: number[], indices: number[], i: number): Point3 {
+    const a = 3 * indices[i],
+        b = 3 * indices[i + 1],
+        c = 3 * indices[i + 2];
+    const x = Math.fround(p[a]),
+        y = Math.fround(p[a + 1]),
+        z = Math.fround(p[a + 2]);
+    return cross(
+        [Math.fround(p[b]) - x, Math.fround(p[b + 1]) - y, Math.fround(p[b + 2]) - z],
+        [Math.fround(p[c]) - x, Math.fround(p[c + 1]) - y, Math.fround(p[c + 2]) - z]
+    );
+}
+
 export function normalize(v: Point3): Point3 {
     const length = Math.hypot(...v);
     if (!Number.isFinite(length) || length === 0) throw new RangeError('Undefined direction');

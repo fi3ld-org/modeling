@@ -2,11 +2,11 @@ import { planCage } from './cage.ts';
 import { planImplicit } from './implicit.ts';
 import { planNurbs } from './nurbs.ts';
 import { border, extrude } from './extrude.ts';
-import { box, plane, sphere, torus } from './primitives.ts';
+import { box, dome, plane, sphere, torus } from './primitives.ts';
 import { lathe, loft } from './rings.ts';
 import { tube } from './tube.ts';
 import type { Surface } from './surface.ts';
-import type { Geometry, MeshEstimate, Point3 } from './types.ts';
+import type { Geometry, MeshEstimate, Point2, Point3 } from './types.ts';
 import {
     checkIndices,
     checkPositions,
@@ -39,6 +39,26 @@ function radialSize(spans: number, n: number, capped: boolean, poles = 0): MeshE
 
 function numberOfSegments(n = 32): number {
     return count(n, 3);
+}
+
+// Check the full ellipse, not just sampled vertices. Reflect the offset into
+// the first quadrant. Squared distance is concave in sin²(theta), so its
+// derivative changes sign at most once on [0, pi/2].
+function checkDome(radius: number, [a, b]: Point2, [x, y]: Point2) {
+    const cx = Math.abs(x),
+        cy = Math.abs(y);
+    if (Math.hypot(cx, cy) + Math.max(a, b) <= radius) return;
+    let lo = 0,
+        hi = Math.PI / 2;
+    for (let i = 0; i < 48; i++) {
+        const mid = (lo + hi) / 2,
+            c = Math.cos(mid),
+            s = Math.sin(mid);
+        if (b * c * (cy + b * s) > a * s * (cx + a * c)) lo = mid;
+        else hi = mid;
+    }
+    const distance = Math.hypot(cx + a * Math.cos(lo), cy + b * Math.sin(lo));
+    requireValue(distance <= radius * (1 + 4 * Number.EPSILON), 'Dome ellipse exceeds the sphere');
 }
 
 function checkRadii(a: number, b: number, index: number, last: number): number {
@@ -134,6 +154,24 @@ export function planShape(recipe: Geometry): Plan {
             return {
                 estimate: radialSize(count(rings, 2), n, false, 2),
                 create: () => sphere(radius, n, rings),
+            };
+        }
+        case 'dome': {
+            shape('radius radii offset segments rings');
+            const n = numberOfSegments(recipe.segments);
+            const { radius, radii, offset = [0, 0], rings = 6 } = recipe;
+            positive(radius);
+            tuple(radii, 2);
+            radii.forEach(positive);
+            tuple(offset, 2);
+            count(rings);
+            checkDome(radius, radii, offset);
+            const estimate = measure(1 + n * rings, n * (2 * rings - 1));
+            return {
+                estimate,
+                boundary: n,
+                renderEdges: estimate.vertices + estimate.triangles - 1,
+                create: () => dome(radius, radii, offset, n, rings),
             };
         }
         case 'torus': {

@@ -7,7 +7,9 @@ import { randomSource, texturePixels } from './texture.ts';
 import type { Clip, Model, Part, Project, Repeat, Scene, Track, Transform, Vec3 } from './types.ts';
 import { MAX_EXTRA_TRIANGLES, MAX_SHAPE_VERTICES, checkedCompilation } from './validate.ts';
 import { generateLevels, type MeshLevel, type SkippedLevel } from './levels.ts';
-import { bindSkin, type SkinWeights } from './skin.ts';
+import { bindSkin, skinBoneCount, type SkinWeights } from './skin.ts';
+import { compileSkinLinks, type SkinLinkCache } from './skin/compile.ts';
+import type { TransferSkinReport } from './skin/transfer.ts';
 import { validateShapeTopology, type ShapePairs } from './shapes.ts';
 import { MAX_FABRIC_VERTICES } from './fabric.ts';
 import { attachTangents, type TangentCache } from './tangents.ts';
@@ -19,6 +21,8 @@ export type CompiledMesh = Mesh & {
     levels?: MeshLevel[];
     skippedLevels?: SkippedLevel[];
     skin?: SkinWeights;
+    /** Diagnostics of a derived skin, using welded recipient points. */
+    transfer?: TransferSkinReport;
     /** GPU-only duplicate seam vertices. All authoring keeps the original mesh. */
     draw?: CompiledMesh & { tangents: Float32Array };
     tangents?: Float32Array;
@@ -160,6 +164,7 @@ function snapshot(input: Project | string, pass: GeneratorPass) {
 export class ProjectCompiler {
     #generators = new GeneratorCache();
     private meshes = new Map<string, GeometryResource>();
+    private skinLinks?: SkinLinkCache;
     private textures = new Map<string, Resource<ReturnType<typeof texturePixels>>>();
     private shapePairs?: ShapePairs;
     private tangentCache?: TangentCache;
@@ -199,17 +204,21 @@ export class ProjectCompiler {
                 check(total <= 350000, 'vertex count');
                 const settings = p.levels?.[name];
                 const binding = p.skins?.[name];
-                const quality = binding
-                    ? JSON.stringify(binding)
-                    : settings && JSON.stringify(settings);
+                const quality =
+                    binding && !('from' in binding)
+                        ? JSON.stringify(binding)
+                        : settings && JSON.stringify(settings);
                 let value: CompiledMesh = base;
                 if (binding) {
-                    pairs += (base.positions.length / 3) * binding.bones.length;
+                    pairs += (base.positions.length / 3) * skinBoneCount(p.skins, name)!;
                     check(pairs <= 8_000_000, 'skin envelope budget');
-                    value =
-                        old?.base === base && old.quality === quality
-                            ? old.value
-                            : { ...base, skin: bindSkin(base, binding) };
+                    // A recipient can precede its donor or be used in a
+                    // solid. Build its rest shape here and bind it below.
+                    if (!('from' in binding))
+                        value =
+                            old?.base === base && old.quality === quality
+                                ? old.value
+                                : { ...base, skin: bindSkin(base, binding) };
                 } else if (settings) {
                     extra += (base.indices.length / 3) * settings.length;
                     check(extra <= MAX_EXTRA_TRIANGLES, 'detail triangle budget');
@@ -223,6 +232,7 @@ export class ProjectCompiler {
                 next.set(name, { key, value, base, quality });
                 meshes[name] = value;
             }
+        const skinLinks = compileSkinLinks(p.skins, meshes, this.skinLinks, options.signal);
         const shapePairs = validateShapeTopology(p, meshes, this.shapePairs);
         for (const [name, recipe] of Object.entries(p.textures)) {
             const key = JSON.stringify(recipe),
@@ -275,6 +285,7 @@ export class ProjectCompiler {
         this.layoutInputs = shared;
         this.layouts = layouts;
         this.meshes = next;
+        this.skinLinks = skinLinks;
         this.textures = maps;
         this.shapePairs = shapePairs;
         return {

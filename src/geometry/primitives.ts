@@ -1,6 +1,7 @@
-import { angleAt, normalize, offset } from './math.ts';
-import { grid, surface, weldForShading } from './surface.ts';
+import { angleAt, normalize, offset, renderedNormal } from './math.ts';
+import { grid, surface, vertex, weldForShading } from './surface.ts';
 import { lathe } from './rings.ts';
+import { requireValue } from './validation.ts';
 import type { Point2, Point3 } from './types.ts';
 
 export function sphere(radius: number, segments: number, rings: number) {
@@ -11,6 +12,41 @@ export function sphere(radius: number, segments: number, rings: number) {
         profile.push([r, radius * Math.sin(theta)]);
     }
     const out = lathe(profile, segments, false);
+    out.analytic = (p) => p;
+    return out;
+}
+
+/** An elliptical patch on +Z. Concentric rings share their closing edge and one center. */
+export function dome(
+    radius: number,
+    [a, b]: Point2,
+    [cx, cy]: Point2,
+    segments: number,
+    rings: number
+) {
+    const out = surface();
+    function add(x: number, y: number) {
+        const z = Math.sqrt(Math.max(0, radius * radius - x * x - y * y));
+        vertex(out, [x, y, z], 0.5 + (0.5 * x) / radius, 0.5 + (0.5 * y) / radius);
+    }
+    add(cx, cy);
+    for (let i = 1; i <= rings; i++) {
+        const start = 1 + (i - 1) * segments;
+        for (let j = 0; j < segments; j++) {
+            const theta = angleAt(j, segments);
+            add(cx + (Math.cos(theta) * a * i) / rings, cy + (Math.sin(theta) * b * i) / rings);
+            const u = start + j,
+                v = start + ((j + 1) % segments);
+            if (i === 1) out.indices.push(0, u, v);
+            else out.indices.push(u - segments, u, v, v, v - segments, u - segments);
+        }
+    }
+    // At large offsets a thin face can still have area but fold over in XY.
+    for (let i = 0; i < out.indices.length; i += 3)
+        requireValue(
+            renderedNormal(out.positions, out.indices, i)[2] > 0,
+            'Collapsed or inverted dome face ' + i / 3 + ' at render precision'
+        );
     out.analytic = (p) => p;
     return out;
 }

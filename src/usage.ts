@@ -10,14 +10,24 @@ export type UsageQuery = {
 };
 
 type AuthoredUse = {
-    collection: 'materials' | 'meshes' | 'models' | 'scenes';
+    collection: 'materials' | 'meshes' | 'models' | 'scenes' | 'skins';
     id: string;
-    field: 'pieces' | 'texture' | 'mesh' | 'targets' | 'material' | 'model' | 'clips';
+    field: 'pieces' | 'texture' | 'mesh' | 'targets' | 'material' | 'model' | 'clips' | 'from';
     node?: string;
     index?: number;
 };
 
-type Via = 'mesh' | 'solid' | 'morph' | 'morphSolid' | 'material' | 'texture' | 'model' | 'clip';
+type Via =
+    | 'mesh'
+    | 'solid'
+    | 'morph'
+    | 'morphSolid'
+    | 'material'
+    | 'texture'
+    | 'model'
+    | 'clip'
+    | 'skin'
+    | 'skinSolid';
 
 type InstanceUse = {
     scene: string;
@@ -98,6 +108,7 @@ function analyze(p: Project, q: UsageQuery, offset: number, limit: number) {
         check(authored.total <= MAX_OFFSET, 'authored usage budget');
     }
     const indirect = new Set<string>();
+    const linked = new Map<string, 'skin' | 'skinSolid'>();
     const clipNodes = new Set<string>();
     if (q.collection === 'meshes') {
         // Project validation permits only direct, non-solid operands.
@@ -117,6 +128,17 @@ function analyze(p: Project, q: UsageQuery, offset: number, limit: number) {
                     indirect.add(name);
                 }
             }
+        }
+        const skins = p.skins ?? {};
+        const bindings = Object.keys(skins);
+        check(bindings.length <= 256, 'usage skin count');
+        for (const name of bindings.sort()) {
+            const binding = skins[name];
+            if (!('from' in binding)) continue;
+            if (binding.from === q.id) {
+                record({ collection: 'skins', id: name, field: 'from' });
+                linked.set(name, 'skin');
+            } else if (indirect.has(binding.from)) linked.set(name, 'skinSolid');
         }
     } else if (q.collection === 'textures') {
         const names = Object.keys(p.materials);
@@ -159,6 +181,10 @@ function analyze(p: Project, q: UsageQuery, offset: number, limit: number) {
                     record({ collection, id: name, node, field: 'mesh' });
                     via.push('mesh');
                 } else if (part.mesh && indirect.has(part.mesh)) via.push('solid');
+                // Skin weights affect a posed instance, not a static use
+                // of the same rest mesh as an operand or morph shape.
+                const link = part.mesh && part.joints && linked.get(part.mesh);
+                if (link) via.push(link);
                 if (part.morph) {
                     check(part.morph.targets.length <= 8, 'usage target count');
                     for (const [index, target] of part.morph.targets.entries()) {
