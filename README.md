@@ -87,11 +87,51 @@ a tool. `pickMesh(mesh, origin, direction)` returns a local hit or null. Use
 to append a modifier. Supply `index` to replace an existing one. Remove a step
 with `{op: "removeModifier", id: "hull", index: 0}`. All indices start at zero.
 
+For a selected triangle, use
+`inspectTopology(mesh, {kind: 'edge', around: {kind: 'face', id: hit.triangle}})`.
+The result names adjacent elements on the full mesh and distinguishes welded
+vertices from copies along material, UV and normal seams. Each modifier addresses
+the result of the preceding step. Inspect again after changing topology.
+
+To let Godot draw a simpler mesh at a distance, apply
+`{op: 'levels', id: 'hoop', value: [{ratio: 0.5, error: 0.01}, {ratio: 0.25, error: 0.03}]}`.
+Supply one to four decreasing triangle fractions and nondecreasing relative
+error limits. The compiler builds each candidate from the original mesh, locks
+seams and borders and rejects reductions that damage face or UV orientation.
+Check the actual counts, estimated errors and local distance thresholds in
+`compiled.meshes.hoop.levels`, and the reasons for any `skippedLevels`.
+Picking, editing, physics and GLB export keep the full mesh. `removeLevels`
+clears the requests for that mesh.
+
+## Animation and play
+
 A model can instance another model. A scene adds a camera, lights, optional
 environment, a controller and named cues. A cue can combine time, proximity,
 an input and dependencies on earlier cues. It can reveal a hidden part, start
 a motion, mark the scene complete or change scenes. Use `after` with `delay` for relative timing. The
 `activate` list holds named tracks at their first pose until the cue fires.
+For a reversible switch, set `key: 'action'`, `repeat: true`, `toggle: ['lamp']`
+and `until: 'aligned'`. A second cue named `aligned` can test
+`visible: ['lamp', 'lens']` and reveal an exit. Replay from the entry to
+reproduce the sequence of inputs and scene transitions.
+
+Use `aim: {target: 'beacon'}` to aim the local negative Z axis. Set
+`yawOnly: true` inside `aim` to turn about the parent's Y axis. An arm root
+can have `ik: {joint: 'elbow', tip: 'hand', target: 'handle', pole: 'side'}`.
+Parent the elbow to the root and the hand to the elbow. The solver bends
+toward the pole and clamps unreachable targets to the two links' reach.
+Use uniform constant scales through the chain and its ancestors. Animate
+the target independently and leave link lengths and driven rotations to
+the solver. Reference unique names in one model or scene. Repeating the
+whole model gives each copy an independent mechanism.
+
+Motion on player descendants can follow movement. For a walking cycle,
+use `{property: 'rotation', wave: 'sin', driver: 'stride', period: 1.8, amount: [0.4,0,0]}`.
+The period and delay use distance traveled. The stride fades at rest.
+Use `driver: 'travel'` to include vehicle motion, or `wave: 'pose'` with
+`driver: 'airborne'`, `'speed'` or `'steer'` and no period. A reused model
+outside the player hierarchy keeps its rest pose on these channels.
+
 For a boat, give `game.water` the ID of an unrotated water plane. Start the
 boat at its waterline. The controller samples the displaced waves at four points.
 Flight supports a lower `floor` and upper `ceiling`. Both steering and
@@ -124,6 +164,7 @@ draws, including shadow draws, when evaluating a scene.
 
 The compiler, examples and player scripts are [MIT licensed](LICENSE).
 [Manifold](https://github.com/elalish/manifold) supplies solid operations under
-Apache-2.0. [Godot](https://github.com/godotengine/godot) is a separate MIT-licensed
+Apache-2.0. [meshoptimizer](https://github.com/zeux/meshoptimizer) supplies
+optional mesh simplification under MIT. [Godot](https://github.com/godotengine/godot) is a separate MIT-licensed
 runtime. This repository does not bundle engine binaries. Preserve applicable
 third-party notices when distributing a player.

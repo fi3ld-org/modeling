@@ -12,6 +12,12 @@ var grounded:=false
 var contacts:=[]
 var resets:=0
 var gravity:=9.8
+var travel:=0.0
+var stride:=0.0
+var walking:=0.0
+var airborne:=0.0
+var speed_ratio:=0.0
+var steering:=0.0
 
 func bind(root:Node3D,settings:Dictionary,model:Node3D,g:float)->void:
     config=settings
@@ -83,6 +89,8 @@ func move(dt:float,axis:Vector2,lift:float,jump:bool,camera:Camera3D,time:float)
         var blend:=1.0-exp(-dt*5.0)
         subject.rotation.z=lerpf(subject.rotation.z,-axis.x*0.52,blend)
         subject.rotation.x=lerpf(subject.rotation.x,0.36*velocity.y/speed,blend)
+    var before:=actor.position
+    var platform:=actor.get_platform_velocity() if grounded else Vector3.ZERO
     actor.velocity=velocity
     actor.move_and_slide()
     velocity=actor.velocity
@@ -109,6 +117,26 @@ func move(dt:float,axis:Vector2,lift:float,jump:bool,camera:Camera3D,time:float)
         actor.position=start.origin
         velocity=Vector3.ZERO
         resets+=1
+        travel=0.0
+        stride=0.0
+        walking=0.0
+        airborne=0.0
+        steering=0.0
+        speed_ratio=0.0
+    else:
+        # Measure actual travel. A moving floor or walking against a wall
+        # must not make a stationary character run in place.
+        var displacement:=actor.position-before-platform*dt
+        var distance:=Vector2(displacement.x,displacement.z).length()
+        var factor:=1.0-exp(-dt*17.0)
+        var fraction:=clampf(distance/(dt*speed),0.0,1.0)
+        travel+=distance
+        speed_ratio=lerpf(speed_ratio,fraction,factor)
+        steering=lerpf(steering,axis.x,factor)
+        if config.mode=="walk":
+            if grounded:stride+=distance
+            walking=lerpf(walking,fraction if grounded else 0.0,factor)
+            airborne=lerpf(airborne,0.0 if grounded else 1.0,factor)
     subject.position=actor.position
     if config.mode=="sail":
         if surface.is_empty():subject.position.y+=0.1*sin(time*1.8)

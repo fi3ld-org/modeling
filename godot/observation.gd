@@ -125,12 +125,14 @@ static func snapshot(stage, requested:Array)->Dictionary:
         "triggers":stage.triggered,"history":stage.last_scenes,"contacts":stage.contact_log,
         "camera":{"position":array(camera.position),"target":array(stage.pivot),"viewport":[size.x,size.y],"fov":camera.fov},
         "render":{"fps":Engine.get_frames_per_second(),"drawCalls":draws+shadows,
+            "presented":Engine.get_frames_drawn(),
             "shadowDraws":shadows,"primitives":count,
             "videoBytes":Performance.get_monitor(Performance.RENDER_VIDEO_MEM_USED),
             "frames":ms.size(),"medianMs":ms[ms.size()/2] if ms.size() else 0,
             "p95Ms":ms[floori(ms.size()*0.95)] if ms.size() else 0}}
     if stage.game:
         data.player={"id":stage.game.config.player,"position":array(stage.game.subject.global_position),
+            "travel":stage.game.travel,"stride":stage.game.stride,"airborne":stage.game.airborne,
             "velocity":array(stage.game.velocity),"grounded":stage.game.grounded,"resets":stage.game.resets}
     var objects:=[]
     for key in requested.slice(0,32):
@@ -240,13 +242,3 @@ static func silhouette(shot:Image)->Dictionary:
     if not pixels:return {"pixels":0,"fraction":0}
     return {"pixels":pixels,"fraction":float(pixels)/(width*height),
         "rect":[x0,y0,x1-x0+1,y1-y0+1],"centroid":[float(sx)/pixels,float(sy)/pixels]}
-
-static func capture(stage,width:int,encoding:String,state:Dictionary)->Dictionary:
-    var shot:Image=stage.get_viewport().get_texture().get_image()
-    if shot==null or shot.get_width()<=0:return {}
-    var ratio:=minf(1.0,float(width)/maxi(shot.get_width(),shot.get_height()))
-    if ratio<1:shot.resize(maxi(1,int(shot.get_width()*ratio)),maxi(1,int(shot.get_height()*ratio)),Image.INTERPOLATE_LANCZOS)
-    if state.passName=="mask":state.silhouette=silhouette(shot)
-    var png:=encoding=="png"
-    var bytes:=shot.save_png_to_buffer() if png else shot.save_jpg_to_buffer(0.92)
-    return {"mime":"image/png" if png else "image/jpeg","base64":Marshalls.raw_to_base64(bytes),"width":shot.get_width(),"height":shot.get_height()}

@@ -76,9 +76,26 @@ export function editProject(project: Project, edits: readonly Edit[]): Project {
                 else {
                     check(Object.hasOwn(table, step.id), 'unknown item ' + step.id);
                     delete table[step.id];
+                    if (step.collection === 'meshes' && next.levels) {
+                        delete next.levels[step.id];
+                        if (!Object.keys(next.levels).length) delete next.levels;
+                    }
                 }
                 break;
             }
+            case 'levels':
+                only(step, 'op id value', 'detail edit');
+                (next.levels ??= {})[step.id] = step.value;
+                break;
+            case 'removeLevels':
+                only(step, 'op id', 'detail removal');
+                check(
+                    next.levels && Object.hasOwn(next.levels, step.id),
+                    'missing detail settings'
+                );
+                delete next.levels[step.id];
+                if (!Object.keys(next.levels).length) delete next.levels;
+                break;
             case 'scene':
             case 'model':
                 settings(next, step);

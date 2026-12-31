@@ -12,14 +12,22 @@ export type {
     MeshEstimate,
     MeshHit,
     MeshReport,
+    MeshSelection,
     Modifier,
     Point2,
     Point3,
     Section,
+    TopologyItem,
+    TopologyKind,
+    TopologyModifier,
+    TopologyPage,
+    TopologySelector,
 } from './types.ts';
 export { MAX_TRIANGLES, MAX_VERTICES } from './validation.ts';
 export { inspectMesh } from './inspect.ts';
 export { pickMesh } from './pick.ts';
+export { inspectTopology } from './query.ts';
+export { validateTopologySelector } from './selection.ts';
 
 function plan(recipe: Geometry) {
     const { create, estimate } = planShape(recipe);
@@ -36,7 +44,7 @@ export function estimateMesh(recipe: Geometry): MeshEstimate {
 export function buildMesh(recipe: Geometry): Mesh {
     const { create, modifiers } = plan(recipe);
     const out = create();
-    if (modifiers.length) delete out.analytic;
+    if (modifiers.some((m) => m.kind !== 'projectUV')) delete out.analytic;
     for (const modifier of modifiers) applyModifier(out, modifier);
     return finish(out);
 }

@@ -1,6 +1,7 @@
 extends "res://stage.gd"
 
 const Observation=preload("res://observation.gd")
+const Capture=preload("res://capture.gd")
 var bridge
 var callback
 var commands:=[]
@@ -17,11 +18,13 @@ var dragging:=false
 var last_frame:=0
 var touch:={}
 var park_requested:=false
+var redraws:=2
 var press_action:=false
 var press_jump:=false
 
 func _ready()->void:
     super._ready()
+    get_viewport().size_changed.connect(redraw)
     if OS.has_feature("web"):
         bridge=JavaScriptBridge.get_interface("window")
         callback=JavaScriptBridge.create_callback(receive)
@@ -40,23 +43,32 @@ func receive(args:Array)->void:
         commands.append(command)
     update_activity()
 
-# A retained pane keeps its game state but stops rendering and simulating.
-# A command already in flight can finish its frame before suspension.
+# Frozen inspections must not resubmit a whole scene on every display refresh.
+# Leave a frame for the change and one for restoring the ordinary materials.
+func redraw()->void:
+    redraws=2
+    update_activity()
+
+# A retained pane stops both drawing and simulation. In a visible, paused
+# scene the event loop stays awake for orbit, resize and the next command.
 func update_activity()->void:
     var suspended:=park_requested and not busy and commands.is_empty()
-    if get_tree().paused==suspended:return
-    if suspended:
-        touch.clear()
-        dragging=false
-        press_action=false
-        press_jump=false
-    last_frame=0
-    RenderingServer.render_loop_enabled=not suspended
-    get_tree().paused=suspended
+    if get_tree().paused!=suspended:
+        get_tree().paused=suspended
+        last_frame=0
+        if suspended:
+            touch.clear()
+            dragging=false
+            press_action=false
+            press_jump=false
+        else:redraws=2
+    var active:=not suspended and (play or busy or not commands.is_empty() or redraws>0)
+    if RenderingServer.render_loop_enabled!=active:RenderingServer.render_loop_enabled=active
 
 func answer(command:Dictionary,result:Dictionary)->void:
     if bridge:bridge.modelingReply(command.id,JSON.stringify(result))
     busy=false
+    if command.op!="observe":redraws=2
     update_activity()
 
 func respond(command:Dictionary)->void:
@@ -115,19 +127,11 @@ func compose(command:Dictionary)->bool:
     return true
 
 func frame(command:Dictionary)->void:
-    if not compose(command):
-        answer(command,{"error":"Unknown scene."})
-        return
-    var resume:=play
+    var resume:=play and not command.has("times")
     running(false)
-    var pass_type:String=command.get("pass","beauty")
-    var overrides:=Observation.begin_pass(self,pass_type,float(command.get("span",100)),command.get("focus",""))
-    await RenderingServer.frame_post_draw
-    var state:=Observation.snapshot(self,command.get("nodes",[]))
-    if command.has("pixel"):state.hit=Observation.pick(self,command.pixel)
-    state.passName=pass_type
-    state.frame=Observation.capture(self,int(command.get("width",1080)),command.get("encoding","jpg"),state)
-    Observation.end_pass(overrides)
+    var state:=await Capture.take(self,command)
+    if trace.size():state.samples=trace.duplicate()
+    trace.clear()
     running(resume)
     state.playing=resume
     answer(command,state)
@@ -157,7 +161,10 @@ func handle(command:Dictionary)->void:
         running(false)
         set_clock(float(command.time))
     elif op=="camera":aim(command)
-    elif op=="step":
+    elif op=="frame" and not compose(command):
+        answer(command,{"error":"Unknown scene."})
+        return
+    elif op=="step" or (op=="frame" and command.has("sequence")):
         pending=command
         sequence=command.get("sequence",[command])
         segment=0
@@ -179,13 +186,15 @@ func handle(command:Dictionary)->void:
     respond(command)
 
 func _process(_delta:float)->void:
-    var now:=Time.get_ticks_usec()
-    if last_frame and now>last_frame:
+    var now:=Time.get_ticks_usec() if play else 0
+    if now and last_frame and now>last_frame:
         frame_ms.append((now-last_frame)*0.001)
         if frame_ms.size()>90:frame_ms.pop_front()
     last_frame=now
     if not busy and not commands.is_empty():
         handle(commands.pop_front())
+    if redraws>0:redraws-=1
+    update_activity()
 
 func _physics_process(dt:float)->void:
     if not play or not container:return
@@ -239,7 +248,8 @@ func _physics_process(dt:float)->void:
             running(false)
             var reply:=pending
             pending={}
-            respond(reply)
+            if reply.op=="frame":frame(reply)
+            else:respond(reply)
 
 func _unhandled_input(event:InputEvent)->void:
     if not container:return
@@ -256,9 +266,12 @@ func _unhandled_input(event:InputEvent)->void:
     if event is InputEventKey and event.pressed and not event.echo:
         if event.keycode==KEY_SPACE:press_jump=true
         if event.keycode==KEY_E or event.keycode==KEY_ENTER:press_action=true
-        if event.keycode==KEY_R:restart(true)
+        if event.keycode==KEY_R:
+            restart(true)
+            redraw()
     if event is InputEventMouse and event.device==InputEvent.DEVICE_ID_EMULATION:return
     if event is InputEventMouseButton:
+        redraw()
         if event.button_index==MOUSE_BUTTON_LEFT:dragging=event.pressed
         if event.button_index==MOUSE_BUTTON_WHEEL_UP:orbit(Vector2.ZERO,0.88)
         if event.button_index==MOUSE_BUTTON_WHEEL_DOWN:orbit(Vector2.ZERO,1.14)
@@ -267,11 +280,13 @@ func _unhandled_input(event:InputEvent)->void:
             track_camera(0)
     if event is InputEventMouseMotion and dragging:
         orbit(event.relative,1.0)
+        redraw()
     if event is InputEventScreenTouch:
         var half:=get_viewport().get_visible_rect().size.x*0.5
         var altitude:bool=game!=null and game.config.mode=="fly" and event.position.x>half
         touch[event.index]={"origin":event.position,"tap":true,"axis":Vector2.ZERO,"altitude":altitude}
     if event is InputEventScreenDrag and touch.has(event.index):
+        redraw()
         var finger:Dictionary=touch[event.index]
         var drag:Vector2=event.position-finger.origin
         if finger.tap and drag.length()<7.0:return

@@ -1,4 +1,5 @@
 import type { Geometry, Modifier, Point3 } from './geometry/types.ts';
+import type { LevelRequest } from './levels.ts';
 
 export type Vec3 = Point3;
 export type Transform = { position?: Vec3; rotation?: Vec3; scale?: Vec3 };
@@ -58,12 +59,17 @@ export type Body = {
 };
 export type Motion = {
     property: 'position' | 'rotation' | 'scale';
-    wave: 'sin' | 'spin' | 'pulse';
     amount: Vec3;
-    period: number;
-    phase?: number;
-    delay?: number;
-};
+} & (
+    | {
+          wave: 'sin' | 'spin' | 'pulse';
+          driver?: 'travel' | 'stride';
+          period: number;
+          phase?: number;
+          delay?: number;
+      }
+    | { wave: 'pose'; driver: 'airborne' | 'steer' | 'speed' }
+);
 export type Part = Transform & {
     parent?: string;
     mesh?: string;
@@ -72,6 +78,8 @@ export type Part = Transform & {
     repeat?: Repeat;
     body?: Body;
     motion?: Motion[];
+    aim?: { target: string; yawOnly?: boolean };
+    ik?: { joint: string; tip: string; target: string; pole: string };
     light?: { color: string; energy: number; range: number };
     hidden?: boolean;
 };
@@ -104,6 +112,10 @@ export type Cue = {
     radius?: number;
     key?: 'action' | 'jump';
     after?: string[];
+    visible?: string[];
+    repeat?: boolean;
+    until?: string;
+    toggle?: string[];
     delay?: number;
     show?: string[];
     hide?: string[];
@@ -136,13 +148,14 @@ export type Project = {
     version: 1;
     entry: string;
     meshes: Record<string, Geometry | Solid>;
+    levels?: Record<string, LevelRequest[]>;
     materials: Record<string, Material>;
     textures: Record<string, Texture>;
     models: Record<string, Model>;
     clips: Record<string, Clip>;
     scenes: Record<string, Scene>;
 };
-export type Collection = Exclude<keyof Project, 'format' | 'version' | 'entry'>;
+export type Collection = Exclude<keyof Project, 'format' | 'version' | 'entry' | 'levels'>;
 type SceneSettings = Omit<Scene, 'nodes'>;
 export type Edit =
     | { op: 'put' | 'remove'; collection: Collection; id: string; value?: unknown }
@@ -159,4 +172,6 @@ export type Edit =
     | { op: 'transform'; scene?: string; model?: string; id: string; value: Transform }
     | { op: 'modifier'; id: string; index?: number; value: Modifier }
     | { op: 'removeModifier'; id: string; index: number }
+    | { op: 'levels'; id: string; value: LevelRequest[] }
+    | { op: 'removeLevels'; id: string }
     | { op: 'enter'; id: string };

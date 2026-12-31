@@ -1,9 +1,13 @@
+import { bridgeBoundaries, fillBoundary } from './boundary.ts';
+import { deleteFaces, splitEdges, transformSelection } from './edit.ts';
+import { estimateEdit } from './editPlan.ts';
 import { bounds } from './math.ts';
 import { subdivide } from './refine.ts';
 import { estimateRegion, extrudeRegion } from './region.ts';
 import { brushWork, sculpt } from './sculpt.ts';
 import { solidify } from './shell.ts';
 import { normals, weldForShading } from './surface.ts';
+import { projectUV } from './uv.ts';
 import type { Surface } from './surface.ts';
 import type { Axis, Geometry, MeshEstimate, Modifier } from './types.ts';
 import {
@@ -124,7 +128,7 @@ export function estimateModifiers(
                     count(modifier.seed, -2_147_483_648, 2_147_483_647);
                 break;
             default:
-                throw new RangeError('Unknown modifier kind');
+                ({ size, boundary } = estimateEdit(size, boundary, modifier));
         }
     }
     return size;
@@ -172,6 +176,28 @@ function displace(out: Surface, amplitude: number, frequency: number, seed = 0) 
 }
 
 export function applyModifier(out: Surface, modifier: Modifier): void {
+    switch (modifier.kind) {
+        case 'transformSelection':
+            return transformSelection(out, modifier);
+        case 'deleteFaces':
+            return deleteFaces(out, modifier.faces);
+        case 'extrudeFaces':
+            return extrudeRegion(
+                out,
+                modifier.faces[0],
+                modifier.distance,
+                modifier.inset,
+                modifier.faces
+            );
+        case 'fillBoundary':
+            return fillBoundary(out, modifier.boundary);
+        case 'bridgeBoundaries':
+            return bridgeBoundaries(out, modifier.boundaries, modifier.offset);
+        case 'splitEdges':
+            return splitEdges(out, modifier.edges, modifier.ratio);
+        case 'projectUV':
+            return projectUV(out, modifier);
+    }
     const { positions: p, indices } = out;
     if (modifier.kind === 'subdivide' || modifier.kind === 'loop') {
         for (let i = 0; i < modifier.levels; i++) subdivide(out, modifier.kind === 'loop');

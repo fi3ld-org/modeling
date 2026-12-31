@@ -11,6 +11,8 @@ import {
     vector,
 } from './checks.ts';
 import { estimateMesh } from './geometry/index.ts';
+import { validateLevels } from './levels.ts';
+import { validateRig } from './rig.ts';
 import type {
     Body,
     Camera,
@@ -96,7 +98,8 @@ function camera(c: Camera, scene: Scene) {
         c.position.some((n, i) => n !== c.target[i]),
         'camera position and target must differ'
     );
-    if (c.follow !== undefined) reference(c.follow, scene.nodes, 'camera subject');
+    if (c.follow !== undefined)
+        check(!reference(c.follow, scene.nodes, 'camera subject').repeat, 'single camera subject');
     options(c, {
         fov: [5, 145],
         chase: 'boolean',
@@ -134,7 +137,7 @@ function repeat(r: Repeat) {
 function part(n: Part, p: Project) {
     only(
         n,
-        'position rotation scale parent mesh material model repeat body motion light hidden',
+        'position rotation scale parent mesh material model repeat body motion light hidden aim ik',
         'part'
     );
     transform(n);
@@ -156,14 +159,23 @@ function part(n: Part, p: Project) {
     if (n.motion !== undefined) {
         check(Array.isArray(n.motion) && n.motion.length <= 8, 'motion tracks');
         for (const m of n.motion) {
-            only(m, 'property wave amount period phase delay', 'motion');
-            check(
-                ['position', 'scale', 'rotation'].includes(m.property) &&
-                    ['sin', 'spin', 'pulse'].includes(m.wave),
-                'motion channel'
+            only(
+                m,
+                m?.wave === 'pose'
+                    ? 'property wave amount driver'
+                    : 'property wave amount period phase delay driver',
+                'motion'
             );
-            check(m.wave !== 'spin' || m.property === 'rotation', 'spin channel');
+            check(['position', 'scale', 'rotation'].includes(m.property), 'motion channel');
             vector(m.amount);
+            if (m.wave === 'pose') {
+                check(['airborne', 'steer', 'speed'].includes(m.driver), 'pose input');
+                continue;
+            }
+            check(['sin', 'spin', 'pulse'].includes(m.wave), 'motion channel');
+            check(m.wave !== 'spin' || m.property === 'rotation', 'spin channel');
+            if (m.driver !== undefined)
+                check(m.driver === 'travel' || m.driver === 'stride', 'motion input');
             numbers(m.period, 0.01, 10000, 'period');
             options(m, { phase: [-10000, 10000], delay: [0, 10000] });
         }
@@ -263,11 +275,16 @@ function sceneData(s: Scene, p: Project) {
     const cues = s.cues ?? {};
     for (const name of dictionary(cues, 256, 'cues')) {
         const cue = cues[name];
-        only(cue, 'at near radius key after delay show hide activate next finish', 'cue');
+        only(
+            cue,
+            'at near radius key after delay show hide activate next finish toggle repeat visible until',
+            'cue'
+        );
         check(
             cue.at !== undefined ||
                 cue.near !== undefined ||
                 cue.key !== undefined ||
+                cue.visible?.length ||
                 cue.after?.length,
             'cue condition'
         );
@@ -278,11 +295,34 @@ function sceneData(s: Scene, p: Project) {
         if (cue.key !== undefined) check(['action', 'jump'].includes(cue.key), 'cue input');
         if (cue.next !== undefined) reference(cue.next, p.scenes, 'scene');
         if (cue.delay !== undefined) check(cue.after?.length, 'delay requires a previous cue');
-        options(cue, { at: [0, 86400], delay: [0, 86400], radius: [0, 1000], finish: 'boolean' });
-        for (const key of ['show', 'hide', 'activate', 'after'] as const) {
+        options(cue, {
+            at: [0, 86400],
+            delay: [0, 86400],
+            radius: [0, 1000],
+            finish: 'boolean',
+            repeat: 'boolean',
+        });
+        if (cue.repeat)
+            check(
+                cue.key && !cue.next && !cue.finish,
+                'repeat requires an input without a transition'
+            );
+        if (cue.until !== undefined) {
+            check(cue.repeat && cue.until !== name, 'until requires another cue and repeat');
+            reference(cue.until, cues, 'stop cue');
+        }
+        for (const key of ['show', 'hide', 'activate', 'after', 'visible', 'toggle'] as const) {
             const ids = cue[key];
             if (ids === undefined) continue;
             check(Array.isArray(ids) && ids.length <= 128, 'cue list');
+            if (key === 'toggle') {
+                check(ids.length && new Set(ids).size === ids.length, 'toggle targets');
+                check(
+                    ids.every((item) => !cue.show?.includes(item) && !cue.hide?.includes(item)),
+                    'ambiguous toggle'
+                );
+            }
+            if (key === 'visible') check(ids.length, 'empty visibility condition');
             for (const item of ids) {
                 if (key === 'after') reference(item, cues, 'cue');
                 else check(!reference(item, s.nodes, 'cue target').repeat, 'single target');
@@ -301,14 +341,23 @@ function sceneData(s: Scene, p: Project) {
     for (const name of Object.keys(cues)) visit(name, new Set());
 }
 
+// Reserve at most a second base project's worth of index data. A requested
+// reduction can stop early when it reaches the author's error threshold.
+export const MAX_EXTRA_TRIANGLES = 600000;
+
 /** Validate the whole document, including inactive assets, before accepting any edit. */
 export function validateProject(input: unknown): asserts input is Project {
     finiteJson(input);
-    only(input, 'format version entry meshes materials textures models clips scenes', 'document');
+    only(
+        input,
+        'format version entry meshes materials textures models clips scenes levels',
+        'document'
+    );
     const p = input as Project;
     check(p.format === 'fi3ld.simulation' && p.version === 1, 'file version');
     const meshes = dictionary(p.meshes, 256, 'meshes');
     const facesById = new Map<string, number>();
+    const levelBounds = new Map<string, number>();
     function estimate(name: string) {
         const mesh = reference(name, p.meshes, 'operand');
         check(mesh.kind !== 'solid', 'nested solid');
@@ -323,6 +372,7 @@ export function validateProject(input: unknown): asserts input is Project {
         if (m.kind !== 'solid') {
             const cost = estimateMesh(m);
             facesById.set(name, cost.triangles);
+            levelBounds.set(name, cost.triangles);
             vertices += cost.vertices;
             triangles += cost.triangles;
         } else {
@@ -343,10 +393,21 @@ export function validateProject(input: unknown): asserts input is Project {
                 inputFaces += estimate(item.mesh);
             }
             check(inputFaces <= 40000, 'solid operand budget');
+            levelBounds.set(name, inputFaces);
             triangles += inputFaces;
             vertices += inputFaces;
         }
         check(vertices <= 350000 && triangles <= 600000, 'geometry budget');
+    }
+    if (p.levels !== undefined) {
+        let extra = 0;
+        for (const name of dictionary(p.levels, 256, 'detail settings')) {
+            reference(name, p.meshes, 'detail mesh');
+            const requests = p.levels[name];
+            validateLevels(requests);
+            extra += requests.length * levelBounds.get(name)!;
+            check(extra <= MAX_EXTRA_TRIANGLES, 'detail triangle budget');
+        }
     }
     let texels = 0;
     for (const name of dictionary(p.textures, 64, 'textures')) {
@@ -432,4 +493,6 @@ export function validateProject(input: unknown): asserts input is Project {
     };
     for (const m of Object.values(p.models)) count(m, 0);
     for (const s of Object.values(p.scenes)) count(s, 0);
+    for (const m of Object.values(p.models)) validateRig(m, p);
+    for (const s of Object.values(p.scenes)) validateRig(s, p);
 }

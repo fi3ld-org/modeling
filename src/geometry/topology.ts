@@ -18,7 +18,7 @@ export type Topology = {
     boundary: number[];
 };
 
-export function topology(mesh: Surface): Topology {
+export function topology(mesh: Pick<Surface, 'positions' | 'indices'>): Topology {
     const { positions, indices } = mesh;
     const vertices = checkPositions(positions);
     const welded = new Map<string, number>();
@@ -39,7 +39,13 @@ export function topology(mesh: Surface): Topology {
             Math.fround(positions[i * 3 + 2]),
         ]);
     }
-    const corners = Uint32Array.from(indices, (i) => ids[i]);
+    // Every render slot needs at least one corner, even if a used slot happens to share its
+    // position. This keeps UV cut budgets and the counts in inspection pages consistent.
+    const referenced = new Uint8Array(vertices);
+    const corners = Uint32Array.from(indices, (i) => {
+        referenced[i] = 1;
+        return ids[i];
+    });
     const twin = new Int32Array(corners.length).fill(-1);
     const count = new Uint32Array(points.length);
     const first = new Int32Array(points.length).fill(-1);
@@ -98,6 +104,7 @@ export function topology(mesh: Surface): Topology {
         } while (left > 0 && i !== -1 && i !== first[a]);
         requireValue(left === 0 && i === (open ? -1 : first[a]), 'Disconnected vertex fan');
     }
+    requireValue(!referenced.includes(0), 'Unused render vertex');
     return { points, ids, corners, twin, first, adjacent, border, boundary };
 }
 
@@ -161,4 +168,5 @@ export function verifyTopology(mesh: Surface, expectedPoints: number, expectedBo
         t.points.length === expectedPoints && t.boundary.length === expectedBorder,
         'Modifier merged points or changed a boundary'
     );
+    return t;
 }

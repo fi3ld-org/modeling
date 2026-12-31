@@ -3,6 +3,8 @@ const Geometry=preload("res://mesh.gd")
 const Materials=preload("res://materials.gd")
 const Motion=preload("res://motion.gd")
 const Controller=preload("res://controller.gd")
+const Rig=preload("res://rig.gd")
+var rig:=Rig.new()
 var camera:=Camera3D.new()
 var parts:={}
 var meshes:={}
@@ -20,6 +22,7 @@ var started:={}
 var finished:=false
 var elapsed:=0.0
 var motion:=[]
+var driven:=[]
 var cam:={}
 var override_view:=false
 var pivot:=Vector3.ZERO
@@ -115,6 +118,7 @@ func enter(key:String,animate:bool)->void:
     parts.clear()
     spec.clear()
     motion.clear()
+    driven.clear()
     finished=false
     batches=0
     game=null
@@ -149,8 +153,10 @@ func enter(key:String,animate:bool)->void:
         if n.has("motion"):
             var track:={"object":item,"spec":n,"animated":animated.get(n.id,{})}
             for m in n.motion:track[m.property]=item.get(m.property)
-            motion.append(track)
+            if n.motion.any(func(m):return m.has("driver")):driven.append(track)
+            else:motion.append(track)
     for group in groups:draw_batch(group)
+    rig.bind(stage.nodes,parts)
     if stage.has("game"):
         game=Controller.new()
         game.bind(container,stage.game,parts[stage.game.player],gravity)
@@ -159,6 +165,12 @@ func enter(key:String,animate:bool)->void:
             game.surface=pack.materials[mat].water
             game.ocean=styles[mat]
             game.float_on_water(0.0,game.subject.rotation.y,0.0,0.0)
+    # A reusable model outside the player keeps the rest pose of any
+    # driver channel. Only the player's descendants receive live input.
+    for i in range(driven.size()-1,-1,-1):
+        if not game or not game.subject.is_ancestor_of(driven[i].object):
+            motion.append(driven[i])
+            driven.remove_at(i)
     var c:Dictionary=stage.camera
     cam={"position":Geometry.vec(c.position),"target":Geometry.vec(c.target)}
     if c.has("orthographic"):camera.set_orthogonal(c.orthographic,0.07,4500)
@@ -172,9 +184,14 @@ func transform_for(key:String)->Transform3D:
     var parent:Node3D=parts.get(n.get("parent",""),container)
     return parent.global_transform*Geometry.transform_of(n)
 
-func pose()->void:
+func pose(finish:=true)->void:
     Motion.animate(motion,stage.channels,parts,cam,elapsed,started)
     for shader in water:shader.set_shader_parameter("clock",elapsed)
+    if finish:finish_pose()
+
+func finish_pose()->void:
+    Motion.apply(driven,elapsed,started,game)
+    rig.solve()
 
 func face(pos:Vector3,target:Vector3)->void:
     if pos.distance_squared_to(target)<0.00001:return
@@ -235,17 +252,20 @@ func running(value:bool)->void:
 func check_cues(action:bool,jump:bool)->void:
     var cues:Dictionary=stage.get("cues",{})
     for key in cues:
-        if triggered.has(key):continue
         var cue:Dictionary=cues[key]
+        if triggered.has(key) and not cue.get("repeat",false):continue
+        if cue.has("until") and triggered.has(cue.until):continue
         if elapsed+0.000001<cue.get("at",0):continue
         if cue.get("key","")=="action" and not action:continue
         if cue.get("key","")=="jump" and not jump:continue
+        if cue.has("visible") and not cue.visible.all(func(k):return parts[k].is_visible_in_tree()):continue
         var delay:float=cue.get("delay",0.0)
         if not cue.get("after",[]).all(func(k):return triggered.has(k) and elapsed+0.000001>=triggered[k]+delay):continue
         if cue.has("near") and game.subject.global_position.distance_to(parts[cue.near].global_position)>cue.get("radius",2.0):continue
         triggered[key]=elapsed
         for id in cue.get("show",[]):parts[id].visible=true
         for id in cue.get("hide",[]):parts[id].visible=false
+        for id in cue.get("toggle",[]):parts[id].visible=not parts[id].visible
         for id in cue.get("activate",[]):started[id]=elapsed
         if cue.has("next"):
             enter(cue.next,play)
@@ -254,7 +274,7 @@ func check_cues(action:bool,jump:bool)->void:
 
 func step(dt:float,axis:Vector2,lift:float,jump:bool,action:bool)->void:
     elapsed+=dt
-    pose()
+    pose(false)
     if game and not finished:
         game.move(dt,axis,lift,jump,camera,elapsed)
         for label in game.contacts:
@@ -263,5 +283,6 @@ func step(dt:float,axis:Vector2,lift:float,jump:bool,action:bool)->void:
         for other in body.get_colliding_bodies():
             var pair:String=str(body.get_meta("part"))+":"+str(other.get_meta("part","ground"))
             if not contact_log.has(pair) and contact_log.size()<64: contact_log.append(pair)
+    finish_pose()
     check_cues(action,jump)
     track_camera(dt)

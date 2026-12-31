@@ -114,6 +114,93 @@ and enough space for every edge. A zero distance makes just the inset. When cutt
 into a box, use a positive inset so the walls clear the adjacent sides. The boundary limit is
 2,048 edges, with an additional limit of 2,000,000 interior point and corner pairs for an inset.
 
+## Indexed selection and editing
+
+Use `inspectTopology(mesh, selector)` to turn a hit into a local selection. IDs start at zero.
+A `face` ID is the triangle returned by `pickMesh`. A `vertex` joins every render copy at the
+same float32 position, ordered by first occurrence in the position buffer. An `edge` joins two
+welded points. Its ID and direction come from its first occurrence in triangle order. Each
+`boundary` is an oriented open contour starting at its first exposed edge.
+
+The following recipe raises one grid cell. The diagonal is the only edge with length greater
+than one on a unit grid. Its two incident faces give the exact patch to extrude.
+
+```ts
+import { buildMesh, inspectTopology, pickMesh, type Geometry } from '@fi3ld-org/modeling/geometry';
+
+const sheet: Geometry = { kind: 'plane', size: [4, 4], segments: 4 };
+const mesh = buildMesh(sheet);
+const hit = pickMesh(mesh, [-0.25, 2, 0.75], [0, -1, 0]);
+if (hit) {
+    const around = { kind: 'face' as const, id: hit.triangle };
+    const { items } = inspectTopology(mesh, { kind: 'edge', around });
+    const diagonal = items.find((e) => e.kind === 'edge' && e.length > 1);
+    if (diagonal?.kind === 'edge') {
+        const panel = buildMesh({
+            ...sheet,
+            modifiers: [
+                { kind: 'extrudeFaces', faces: diagonal.faces, distance: 0.75, inset: 0.1 },
+                { kind: 'projectUV', projection: 'box' },
+            ],
+        });
+        console.log(inspectTopology(panel, { ids: diagonal.faces }).items);
+    }
+}
+```
+
+Set `kind` to the desired result type, defaulting to `face`. Supply `ids` in the desired order,
+or `around: { kind, id }` for a neighborhood. Omit both to page through all elements of that
+kind. A face lists corners in winding order, with a neighbor opposite each directed edge and
+`null` at an opening. Edge records distinguish split render slots, UV discontinuities and
+changes in shading normals. A vertex lists its one-ring in order. A boundary lists points and
+edges in contour order. The vertex and boundary previews are limited to 12 entries each.
+Use `around` for the full adjacent vertex, edge or face lists.
+
+Pages contain `counts` for the whole mesh, a filtered `total`, `offset`, `items` and an optional
+`nextOffset`. Follow that cursor until absent. The default `limit` is eight, the maximum is
+32 and a page can end early to keep its JSON under 12,000 characters. Validate a request
+before loading the mesh with `validateTopologySelector(value)`. The read also verifies the
+actual IDs and manifold connectivity. Each explicit ID list allows 1 to 256 distinct elements.
+
+- `transformSelection` accepts a `selection` with `kind` and `ids`. It transforms all welded
+  points in the selection once. Apply positive XYZ `scale` around an optional `pivot` (the
+  unique point centroid by default), then YXZ Euler `rotation` in radians and `translation`.
+  The local rotation acts on Z first, then X, then Y. A partially selected triangle may fold
+  up to a right angle in one edit. Complete faces can rotate freely.
+- `extrudeFaces` limits a region extrusion to the given connected coplanar `faces`. It shares
+  the `distance` and `inset` semantics of `extrudeRegion`.
+- `splitEdges` inserts a point along each listed edge in `edges`. The `ratio` defaults to 0.5
+  and runs from 0.00001 to 0.99999 in the reported direction. The two sides share a point
+  and preserve their own UV interpolation. One child keeps the source face ID.
+- `deleteFaces` removes the given `faces` and unused render slots. Survivors remain in order
+  and IDs are compacted. At least one face and a connected fan at each surviving point must
+  remain.
+- `fillBoundary` caps a single `boundary` with a separate flat UV chart. It accepts a simple
+  planar loop of 3 to 256 edges, including concavities and collinear edge samples.
+- `bridgeBoundaries` takes two different IDs in `boundaries`. Both contours need the same
+  number of vertices, from 3 to 512. The shortest sum of squared cross-edge distances sets the
+  starting alignment. An integer `offset` from −512 to 512 shifts that match along the second
+  contour. Use `splitEdges` first to match sample counts.
+
+Select against the result immediately before each edit. Reinspect after changing connectivity.
+For example, after closing boundary 0 the next opening can become boundary 0 as well.
+
+## UV projection
+
+`projectUV` writes texture coordinates for the whole mesh or a list of `faces`. Each projection
+uses the full mesh bounds so independently projected regions line up. Shared corners split only
+where charts disagree, keeping the original smoothing groups, face IDs and welded positions.
+
+- `planar` projects along the positive `axis` (Y by default). A zero extent maps to the midpoint.
+- `box` uses each face's dominant signed normal to choose one of six planar charts.
+- `cylindrical` and `spherical` wrap around the chosen `axis` through the bounds center. They
+  use linear height and angular latitude respectively. U can exceed one across the seam to
+  keep interpolation local. Use a repeating texture. Each pole uses its triangle's longitude.
+
+Apply an optional signed two-component `scale`, a `rotation` in radians around the chart center
+at (0.5, 0.5), then a two-component `offset`. Charts can overlap. A projection can append up to
+8,192 render copies within the mesh budget.
+
 ## Sculpting a surface
 
 Use the local hit point as a brush `center`. Each brush needs a positive `radius`, and the
@@ -150,7 +237,7 @@ const relief = buildMesh({
 });
 ```
 
-Sculpt, Loop, solidify and region extrusion work on oriented triangular surfaces. They weld
+Sculpt, Loop, solidify, extrusion and indexed edits work on oriented triangular surfaces. They weld
 coincident positions at float32 precision for connectivity. Degenerate faces, branching edges
 or disconnected vertex fans cause an error. Rebuild from the original recipe to undo an edit.
 

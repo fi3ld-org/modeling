@@ -4,13 +4,15 @@ import { buildMesh, type Mesh } from './geometry/index.ts';
 import { booleanMesh, type SolidEngine } from './solid.ts';
 import { randomSource, texturePixels } from './texture.ts';
 import type { Clip, Model, Part, Project, Repeat, Scene, Track, Transform, Vec3 } from './types.ts';
-import { validateProject } from './validate.ts';
+import { MAX_EXTRA_TRIANGLES, validateProject } from './validate.ts';
+import { generateLevels, type MeshLevel, type SkippedLevel } from './levels.ts';
 
 export type Channel = Track & Pick<Clip, 'duration' | 'loop'>;
 export type BuiltPart = Part & { id: string; phaseIndex?: number };
 export type Stage = Omit<Scene, 'nodes' | 'clips'> & { nodes: BuiltPart[]; channels: Channel[] };
+export type CompiledMesh = Mesh & { levels?: MeshLevel[]; skippedLevels?: SkippedLevel[] };
 export type CompiledProject = {
-    meshes: Record<string, Mesh>;
+    meshes: Record<string, CompiledMesh>;
     materials: Project['materials'];
     textures: Record<string, ReturnType<typeof texturePixels>>;
     scenes: Record<string, Stage>;
@@ -75,6 +77,15 @@ function stage(p: Project, s: Scene, meshes: Record<string, Mesh>): Stage {
                     ...n,
                     ...t,
                     id,
+                    ...(n.aim && { aim: { ...n.aim, target: prefix + n.aim.target } }),
+                    ...(n.ik && {
+                        ik: {
+                            joint: prefix + n.ik.joint,
+                            tip: prefix + n.ik.tip,
+                            target: prefix + n.ik.target,
+                            pole: prefix + n.ik.pole,
+                        },
+                    }),
                     ...(parentId ? { parent: parentId } : {}),
                     ...(phaseIndex ? { phaseIndex } : {}),
                 });
@@ -109,10 +120,11 @@ function stage(p: Project, s: Scene, meshes: Record<string, Mesh>): Stage {
 
 export type CompileOptions = { loadSolids?: SolidEngine; signal?: AbortSignal };
 type Resource<T> = { key: string; value: T };
+type GeometryResource = Resource<CompiledMesh> & { base: Mesh; quality?: string };
 
 /** One cache per open document. An invalid edit never replaces any previous resources. */
 export class ProjectCompiler {
-    private meshes = new Map<string, Resource<Mesh>>();
+    private meshes = new Map<string, GeometryResource>();
     private textures = new Map<string, Resource<ReturnType<typeof texturePixels>>>();
     async compile(input: Project | string, options: CompileOptions = {}): Promise<CompiledProject> {
         options.signal?.throwIfAborted();
@@ -123,9 +135,10 @@ export class ProjectCompiler {
         const meshes: CompiledProject['meshes'] = {},
             textures: CompiledProject['textures'] = {},
             scenes: CompiledProject['scenes'] = {};
-        const next = new Map<string, Resource<Mesh>>(),
+        const next = new Map<string, GeometryResource>(),
             maps = new Map<string, Resource<ReturnType<typeof texturePixels>>>();
-        let total = 0;
+        let total = 0,
+            extra = 0;
         for (const solid of [false, true])
             for (const [name, recipe] of Object.entries(p.meshes)) {
                 if ((recipe.kind === 'solid') !== solid) continue;
@@ -135,16 +148,29 @@ export class ProjectCompiler {
                         ? JSON.stringify(recipe.pieces.map((x) => p.meshes[x.mesh]))
                         : '');
                 const old = this.meshes.get(name);
-                const value =
+                const base =
                     old?.key === key
-                        ? old.value
+                        ? old.base
                         : recipe.kind === 'solid'
                           ? await booleanMesh(recipe, meshes, options.loadSolids)
                           : buildMesh(recipe);
                 options.signal?.throwIfAborted();
-                total += value.positions.length / 3;
+                total += base.positions.length / 3;
                 check(total <= 350000, 'vertex count');
-                next.set(name, { key, value });
+                const settings = p.levels?.[name];
+                const quality = settings && JSON.stringify(settings);
+                let value: CompiledMesh = base;
+                if (settings) {
+                    extra += (base.indices.length / 3) * settings.length;
+                    check(extra <= MAX_EXTRA_TRIANGLES, 'detail triangle budget');
+                    if (old?.base === base && old.quality === quality) value = old.value;
+                    else {
+                        const { levels, skipped } = await generateLevels(base, settings);
+                        options.signal?.throwIfAborted();
+                        value = { ...base, levels, skippedLevels: skipped };
+                    }
+                }
+                next.set(name, { key, value, base, quality });
                 meshes[name] = value;
             }
         for (const [name, recipe] of Object.entries(p.textures)) {

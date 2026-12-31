@@ -31,7 +31,8 @@
         "prepack": "pnpm build"
     },
     "dependencies": {
-        "manifold-3d": "4.0.0"
+        "manifold-3d": "4.0.0",
+        "meshoptimizer": "1.3.0"
     },
     "devDependencies": {
         "typescript": "5.9.3"

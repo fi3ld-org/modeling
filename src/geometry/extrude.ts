@@ -6,7 +6,7 @@ function turn(a: Point2, b: Point2, c: Point2): number {
     return (b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1]);
 }
 
-function intersects(a: Point2, b: Point2, c: Point2, d: Point2): boolean {
+export function intersects(a: Point2, b: Point2, c: Point2, d: Point2): boolean {
     for (let k = 0; k < 2; k++) {
         if (
             Math.max(a[k], b[k]) < Math.min(c[k], d[k]) ||
@@ -41,7 +41,7 @@ export function border(points: Point2[]): Point2[] {
 }
 
 // Clip one empty convex ear at a time. A corner on a diagonal also blocks that ear.
-function triangulate(points: Point2[]): number[] {
+export function triangulate(points: Point2[]): number[] {
     const loop = points.map((_, i) => i);
     const result: number[] = [];
     while (loop.length >= 3) {

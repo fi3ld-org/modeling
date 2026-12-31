@@ -1,5 +1,4 @@
-import type { CompiledProject, Stage } from './compile.ts';
-import type { Mesh } from './geometry/types.ts';
+import type { CompiledProject, CompiledMesh, Stage } from './compile.ts';
 function base64(input: ArrayBufferView) {
     const bytes = new Uint8Array(input.buffer, input.byteOffset, input.byteLength);
     let s = '';
@@ -7,19 +6,28 @@ function base64(input: ArrayBufferView) {
         s += String.fromCharCode(...bytes.subarray(i, i + 16384));
     return btoa(s);
 }
-export function packedMesh(m: Mesh) {
-    const winding = new Uint32Array(m.indices);
+function clockwise(indices: number[] | Uint32Array) {
+    const winding = new Uint32Array(indices);
     // Godot uses clockwise front faces. The editable mesh and GLB remain CCW.
     for (let i = 0; i < winding.length; i += 3) {
         const j = winding[i + 1];
         winding[i + 1] = winding[i + 2];
         winding[i + 2] = j;
     }
+    return base64(winding);
+}
+export function packedMesh(m: CompiledMesh) {
     return {
         vertices: base64(new Float32Array(m.positions)),
         normals: base64(new Float32Array(m.normals)),
         uv: base64(new Float32Array(m.uvs)),
-        indices: base64(winding),
+        indices: clockwise(m.indices),
+        ...(m.levels?.length && {
+            levels: m.levels.map(({ threshold, indices }) => ({
+                threshold,
+                indices: clockwise(indices),
+            })),
+        }),
     };
 }
 export type PackedProject<Reuse extends null = never> = Pick<

@@ -1,6 +1,100 @@
 export type Point2 = [number, number];
 export type Point3 = [number, number, number];
 export type Axis = 'x' | 'y' | 'z';
+export type TopologyKind = 'vertex' | 'edge' | 'face' | 'boundary';
+export type MeshSelection = { kind: TopologyKind; ids: number[] };
+export type TopologyModifier =
+    | {
+          kind: 'transformSelection';
+          selection: MeshSelection;
+          translation?: Point3;
+          rotation?: Point3;
+          scale?: Point3;
+          pivot?: Point3;
+      }
+    | { kind: 'deleteFaces'; faces: number[] }
+    | { kind: 'extrudeFaces'; faces: number[]; distance: number; inset?: number }
+    | { kind: 'fillBoundary'; boundary: number }
+    | { kind: 'bridgeBoundaries'; boundaries: [number, number]; offset?: number }
+    | { kind: 'splitEdges'; edges: number[]; ratio?: number }
+    | {
+          kind: 'projectUV';
+          projection: 'planar' | 'box' | 'cylindrical' | 'spherical';
+          axis?: Axis;
+          faces?: number[];
+          scale?: Point2;
+          offset?: Point2;
+          rotation?: number;
+      };
+export type TopologySelector = {
+    kind?: TopologyKind;
+    ids?: number[];
+    around?: { kind: TopologyKind; id: number };
+    offset?: number;
+    limit?: number;
+};
+
+/** IDs refer to the current mesh. A face ID is the triangle index returned by pickMesh. */
+export type TopologyItem =
+    | {
+          kind: 'vertex';
+          id: number;
+          position: Point3;
+          boundary: number | null;
+          valence: number;
+          neighbors: number[];
+          edges: number[];
+          faces: number[];
+          renderCount: number;
+          copies: { id: number; uv: Point2; normal: Point3 }[];
+      }
+    | {
+          kind: 'edge';
+          id: number;
+          vertices: number[];
+          positions: Point3[];
+          faces: number[];
+          boundary: number | null;
+          length: number;
+          split: boolean;
+          uvSeam: boolean;
+          normalSeam: boolean;
+      }
+    | {
+          kind: 'face';
+          id: number;
+          vertices: number[];
+          renderVertices: number[];
+          positions: Point3[];
+          uvs: Point2[];
+          normal: Point3;
+          area: number;
+          edges: number[];
+          neighbors: (number | null)[];
+      }
+    | {
+          kind: 'boundary';
+          id: number;
+          size: number;
+          length: number;
+          vertices: number[];
+          edges: number[];
+      };
+
+export type TopologyPage = {
+    kind: TopologyKind;
+    counts: {
+        vertices: number;
+        edges: number;
+        faces: number;
+        boundaries: number;
+        renderVertices: number;
+    };
+    total: number;
+    offset: number;
+    items: TopologyItem[];
+    nextOffset?: number;
+};
 export type Section = [
     z: number,
     radiusX: number,
@@ -23,6 +117,7 @@ export type Brush = {
 
 /** Angles are in radians. Modifiers apply in order to the previous result. */
 export type Modifier =
+    | TopologyModifier
     | { kind: 'twist'; angle: number; axis?: Axis }
     | { kind: 'taper'; factor: number; axis?: Axis }
     | { kind: 'bend'; angle: number; axis?: Axis; towards?: Axis }

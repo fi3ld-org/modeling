@@ -34,9 +34,11 @@ const bytes = exportGlb(compiled, 'main');
   segments per interval. Add intermediate source keys for very fast turns. Repeated models
   reuse animation samplers. Looping and independent clock rates belong to the player.
 
-Keep the editable project for geometry recipes, hidden objects, physics, camera tracks,
-controller and event logic, procedural motion, animated water and atmosphere. These behaviors
-are outside this export. The file embeds no scripts, file paths or external references.
+The exporter uses the original full-resolution mesh. Keep the editable project
+for detail requests, geometry recipes, hidden objects, physics, camera tracks,
+controller and event logic, procedural motion, aiming and inverse kinematics,
+animated water and atmosphere. These behaviors are outside this export.
+The file embeds no scripts, file paths or external references.
 
 ## Verification
 

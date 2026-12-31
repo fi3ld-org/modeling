@@ -10,7 +10,13 @@ import type { Surface } from './surface.ts';
 
 const MAX_CONTOUR = 2048;
 
-export function estimateRegion(size: MeshEstimate, triangle: number, distance: number, inset = 0) {
+export function estimateRegion(
+    size: MeshEstimate,
+    triangle: number,
+    distance: number,
+    inset = 0,
+    selectedCount = size.triangles
+) {
     count(triangle, 0, size.triangles - 1);
     finite(distance);
     if (distance !== 0) positive(Math.abs(distance));
@@ -18,7 +24,7 @@ export function estimateRegion(size: MeshEstimate, triangle: number, distance: n
     requireValue(inset > 0 || distance !== 0, 'Provide an inset or a nonzero extrusion distance');
     // A connected patch of F triangles has at least F-1 internal edges. Each simple boundary
     // vertex contributes one outgoing edge, and at most two new cap copies at a UV cut.
-    const edges = Math.min(MAX_CONTOUR, size.triangles + 2, size.vertices);
+    const edges = Math.min(MAX_CONTOUR, selectedCount + 2, size.vertices);
     const bands = distance !== 0 && inset !== 0 ? 2 : 1;
     return measure(
         size.vertices + Math.min(size.vertices, 2 * edges) + 4 * edges * bands,
@@ -26,7 +32,7 @@ export function estimateRegion(size: MeshEstimate, triangle: number, distance: n
     );
 }
 
-function select(t: Topology, seed: number) {
+function select(t: Topology, seed: number, requested?: Set<number>) {
     const { points, corners, twin } = t;
     const faces = corners.length / 3;
     count(seed, 0, faces - 1);
@@ -49,6 +55,7 @@ function select(t: Topology, seed: number) {
             const edge = twin[i];
             if (edge === -1) continue;
             const candidate = Math.floor(edge / 3);
+            if (requested && !requested.has(candidate)) continue;
             if (seen[candidate]) continue;
             seen[candidate] = 1;
             const k = candidate * 3;
@@ -64,6 +71,10 @@ function select(t: Topology, seed: number) {
             queue.push(candidate);
         }
     }
+    requireValue(
+        !requested || queue.length === requested.size,
+        'Select a connected set of coplanar faces'
+    );
     const edges: number[] = [];
     for (const face of queue) {
         for (let i = 3 * face; i < 3 * face + 3; i++) {
@@ -77,27 +88,31 @@ function select(t: Topology, seed: number) {
 /** Split only render vertices shared by stationary faces and the moving cap. */
 function moveCap(mesh: Surface, t: Topology, selected: Uint8Array, moved: Point3[], edges: number) {
     const out = surface();
-    const cache = [new Map<number, number>(), new Map<number, number>()];
-    const smooth = [new Map<number, number>(), new Map<number, number>()];
+    const usage = new Uint8Array(t.ids.length);
     for (let i = 0; i < mesh.indices.length; i++) {
-        const moving = selected[Math.floor(i / 3)];
-        const id = mesh.indices[i];
-        let index = cache[moving].get(id);
-        if (index === undefined) {
-            requireValue(
-                out.positions.length / 3 < t.ids.length + 2 * edges,
-                'Too many region UV splits'
-            );
-            const points = moving ? moved : t.points;
-            index = vertex(out, points[t.ids[id]], mesh.uvs[id * 2], mesh.uvs[id * 2 + 1]);
-            cache[moving].set(id, index);
-            const group = mesh.seams.get(id) ?? id;
-            const first = smooth[moving].get(group);
-            if (first === undefined) smooth[moving].set(group, index);
-            else out.seams.set(index, first);
-        }
-        out.indices.push(index);
+        usage[mesh.indices[i]] |= selected[Math.floor(i / 3)] ? 2 : 1;
     }
+    const smooth = [new Map<number, number>(), new Map<number, number>()];
+    function copy(id: number, moving: number) {
+        const points = moving ? moved : t.points;
+        const index = vertex(out, points[t.ids[id]], mesh.uvs[id * 2], mesh.uvs[id * 2 + 1]);
+        const group = mesh.seams.get(id) ?? id;
+        const first = smooth[moving].get(group);
+        if (first === undefined) smooth[moving].set(group, index);
+        else out.seams.set(index, first);
+        return index;
+    }
+    // Keep source render slots stable. Only vertices used on both sides need new slots.
+    for (let id = 0; id < usage.length; id++) copy(id, usage[id] === 2 ? 1 : 0);
+    const extra = new Map<number, number>();
+    for (let id = 0; id < usage.length; id++) {
+        if (usage[id] !== 3) continue;
+        requireValue(extra.size < 2 * edges, 'Too many region UV splits');
+        extra.set(id, copy(id, 1));
+    }
+    out.indices = mesh.indices.map((id, i) =>
+        selected[Math.floor(i / 3)] ? (extra.get(id) ?? id) : id
+    );
     return out;
 }
 
@@ -116,10 +131,20 @@ function checkWalls(t: Topology, edges: number[], normal: Point3, distance: numb
 }
 
 /** Move a connected, coplanar cap and insert a rim and/or walls, keeping existing face IDs. */
-export function extrudeRegion(mesh: Surface, triangle: number, distance: number, inset = 0) {
+export function extrudeRegion(
+    mesh: Surface,
+    triangle: number,
+    distance: number,
+    inset = 0,
+    requested?: number[]
+) {
     const t = topology(mesh);
     const { points, corners } = t;
-    const { selected, region, edges, normal, origin } = select(t, triangle);
+    const { selected, region, edges, normal, origin } = select(
+        t,
+        triangle,
+        requested ? new Set(requested) : undefined
+    );
     const loops = contours(t, edges);
     if (!inset) checkWalls(t, edges, normal, distance);
     if (distance < 0 && !t.boundary.length) {

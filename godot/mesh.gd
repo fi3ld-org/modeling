@@ -23,7 +23,11 @@ static func build(data:Dictionary) -> ArrayMesh:
     uvs.resize(raw.size()/2)
     for i in uvs.size(): uvs[i]=Vector2(raw[i*2],raw[i*2+1])
     arrays[Mesh.ARRAY_TEX_UV]=uvs
-    mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arrays)
+    var levels:={}
+    for level in data.get("levels",[]):
+        levels[float(level.threshold)]=Marshalls.base64_to_raw(level.indices).to_int32_array()
+    mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arrays,[],levels)
+    if not levels.is_empty():mesh.set_meta("levels",levels)
     return mesh
 
 static func collision(n:Dictionary,mesh:Mesh) -> CollisionShape3D:
@@ -125,7 +129,11 @@ class Batch:
             arrays[Mesh.ARRAY_VERTEX]=positions
             arrays[Mesh.ARRAY_NORMAL]=normals
             var shape:=ArrayMesh.new()
-            shape.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arrays)
+            var reduced:={}
+            # Dimensions are normalized to the largest axis. Its scale lives
+            # on the instance, so the input error remains an upper bound.
+            if source.has_meta("levels"):reduced=source.get_meta("levels")
+            shape.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arrays,[],reduced)
             cache.shapes[key]=shape
             cache.vertices+=count
         prototype=cache.shapes[key]
@@ -149,12 +157,19 @@ static func retained_nodes(stage:Dictionary,animated:Dictionary)->Dictionary:
     var keep := {}
     for key in animated: keep[key] = true
     if stage.camera.has("follow"): keep[stage.camera.follow] = true
+    for n in stage.nodes:
+        if n.has("aim"):
+            keep[n.id]=true
+            keep[n.aim.target]=true
+        if n.has("ik"):
+            keep[n.id]=true
+            for key in n.ik.values():keep[key]=true
     if stage.has("game"):
         keep[stage.game.player] = true
         if stage.game.has("water"): keep[stage.game.water] = true
     for cue in stage.get("cues",{}).values():
         if cue.has("near"): keep[cue.near] = true
-        for field in ["show","hide","activate"]:
+        for field in ["show","hide","activate","toggle","visible"]:
             for key in cue.get(field,[]): keep[key] = true
     return keep
 
