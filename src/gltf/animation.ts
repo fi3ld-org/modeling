@@ -2,6 +2,7 @@ import { check } from '../checks.ts';
 import type { Channel, Stage } from '../compile.ts';
 import type { Vec3 } from '../types.ts';
 import type { Binary } from './binary.ts';
+import type { ShapeNode } from './shapes.ts';
 
 /** From Godot's YXZ Euler transform to a glTF quaternion in XYZW order. */
 export function quaternion([x, y, z]: Vec3) {
@@ -79,7 +80,7 @@ function rotationSamples(track: Channel) {
     return { times, values, cubic: false };
 }
 
-function vectorSamples(track: Channel) {
+function vectorSamples(track: Channel, width: number) {
     const { keys, interpolation } = track;
     const cubic = keys.length > 1 && (interpolation === 'smooth' || interpolation === 'cubic');
     const times: number[] = [],
@@ -88,9 +89,10 @@ function vectorSamples(track: Channel) {
         const prev = keys[Math.max(0, i - 1)],
             cur = keys[i],
             next = keys[Math.min(keys.length - 1, i + 1)];
+        check(cur.length === width + 1, 'glTF key width');
         times.push(Math.fround(cur[0]));
         const tangent = (dt: number) => {
-            for (let k = 1; k <= 3; k++) {
+            for (let k = 1; k <= width; k++) {
                 const value = dt && interpolation === 'cubic' ? (next[k] - prev[k]) / (2 * dt) : 0;
                 check(Number.isFinite(Math.fround(value)), 'glTF tangent');
                 values.push(value);
@@ -98,42 +100,60 @@ function vectorSamples(track: Channel) {
         };
         // glTF Hermite tangents are derivatives per second, including on nonuniform keys.
         if (cubic) tangent(Math.fround(cur[0]) - Math.fround(prev[0]));
-        values.push(cur[1], cur[2], cur[3]);
+        for (let k = 1; k <= width; k++) values.push(cur[k]);
         if (cubic) tangent(Math.fround(next[0]) - Math.fround(cur[0]));
     }
     return { times, values, cubic };
 }
 
-export function animation(stage: Stage, ids: Map<string, number>, bin: Binary) {
+export function animation(
+    stage: Stage,
+    ids: Map<string, number>,
+    shapeNodes: Map<string, ShapeNode>,
+    bin: Binary
+) {
     const channels: object[] = [],
         samplers: object[] = [];
     // Instantiated models share their original key arrays. Reuse the binary sampler,
     // keeping only the target channel per instance.
     const cached = new Map<Channel['keys'], { key: string; sampler: number }>();
     for (const track of stage.channels) {
-        const node = ids.get(track.node);
-        if (node === undefined || track.node === 'camera' || track.property === 'target') continue;
+        const pivot = ids.get(track.node);
+        if (pivot === undefined || track.node === 'camera' || track.property === 'target') continue;
         const path = track.property === 'position' ? 'translation' : track.property;
-        const key = path + '-' + track.duration + '-' + (track.interpolation ?? 'linear');
+        // A skinned mesh receives shape weights on its drawing node, and
+        // transform keys on its pivot. The morph runs in local space first.
+        const shape = path === 'weights' ? shapeNodes.get(track.node) : undefined;
+        check(path !== 'weights' || shape, 'glTF shape channel');
+        const node = shape?.node ?? pivot;
+        const rotation = path === 'rotation';
+        const width = shape?.count ?? (rotation ? 4 : 3);
+        const key =
+            path + '-' + width + '-' + track.duration + '-' + (track.interpolation ?? 'linear');
         const found = cached.get(track.keys);
         if (found?.key === key) {
             channels.push({ sampler: found.sampler, target: { node, path } });
             continue;
         }
-        const rotation = path === 'rotation';
-        const { times, values, cubic } = rotation ? rotationSamples(track) : vectorSamples(track);
+        const { times, values, cubic } = rotation
+            ? rotationSamples(track)
+            : vectorSamples(track, width);
         const duration = Math.fround(track.duration);
         if (duration > times[times.length - 1]) {
             times.push(duration);
-            if (cubic) values.push(0, 0, 0, ...values.slice(-6, -3), 0, 0, 0);
-            else values.push(...values.slice(rotation ? -4 : -3));
+            if (cubic) {
+                const zeros = Array(width).fill(0);
+                values.push(...zeros, ...values.slice(-2 * width, -width), ...zeros);
+            } else values.push(...values.slice(-width));
         }
         check(times[0] >= 0 && times.every((t, i) => !i || t > times[i - 1]), 'glTF key times');
         const input = bin.accessor(times, 'SCALAR', undefined, {
             min: [times[0]],
             max: [times[times.length - 1]],
         });
-        const output = bin.accessor(values, rotation ? 'VEC4' : 'VEC3');
+        // glTF packs all the weights at a key as consecutive scalars, including
+        // each whole tangent vector before/after the values for CUBICSPLINE.
+        const output = bin.accessor(values, shape ? 'SCALAR' : rotation ? 'VEC4' : 'VEC3');
         const interpolation = cubic
             ? 'CUBICSPLINE'
             : track.interpolation === 'step'

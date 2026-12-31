@@ -10,9 +10,12 @@ var weights:PackedFloat32Array
 var max_bone:=-1
 var support:={}
 
-func _init(arrays:Array,data:Dictionary)->void:
+func _init(arrays:Array,data:Dictionary,rigid:ArrayMesh=null)->void:
     vertices=arrays[Mesh.ARRAY_VERTEX]
     indices=arrays[Mesh.ARRAY_INDEX]
+    if rigid:
+        mesh=rigid
+        return
     bones=Marshalls.base64_to_raw(data.bones).to_int32_array()
     weights=Marshalls.base64_to_raw(data.weights).to_float32_array()
     if bones.size()!=vertices.size()*4 or weights.size()!=bones.size():return
@@ -46,3 +49,12 @@ func _init(arrays:Array,data:Dictionary)->void:
     mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,weighted)
     # Picking must use precisely the channels seen by the renderer.
     weights=mesh.surface_get_arrays(0)[Mesh.ARRAY_WEIGHTS]
+
+# Rebuilding the same skin on an ArrayMesh with blend shapes must preserve
+# its quantized weights, including channels just below an integer boundary.
+func attach(arrays:Array)->void:
+    var upload:=weights.duplicate()
+    for i in upload.size():
+        if upload[i]>0.0:upload[i]=minf(1.0,upload[i]+0.25/65535.0)
+    arrays[Mesh.ARRAY_BONES]=bones
+    arrays[Mesh.ARRAY_WEIGHTS]=upload

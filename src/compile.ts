@@ -4,9 +4,10 @@ import { buildMesh, type Mesh } from './geometry/index.ts';
 import { booleanMesh, type SolidEngine } from './solid.ts';
 import { randomSource, texturePixels } from './texture.ts';
 import type { Clip, Model, Part, Project, Repeat, Scene, Track, Transform, Vec3 } from './types.ts';
-import { MAX_EXTRA_TRIANGLES, validateProject } from './validate.ts';
+import { MAX_EXTRA_TRIANGLES, MAX_SHAPE_VERTICES, validateProject } from './validate.ts';
 import { generateLevels, type MeshLevel, type SkippedLevel } from './levels.ts';
 import { bindSkin, type SkinWeights } from './skin.ts';
+import { validateShapeTopology, type ShapePairs } from './shapes.ts';
 
 export type Channel = Track & Pick<Clip, 'duration' | 'loop'>;
 export type BuiltPart = Part & { id: string; phaseIndex?: number };
@@ -63,6 +64,7 @@ function stage(p: Project, s: Scene, meshes: Record<string, Mesh>): Stage {
     let faces = 0,
         jointCount = 0,
         skinVertices = 0,
+        shapeVertices = 0,
         keys = 0;
     function instantiate(model: Model, root: string, inherited: number, depth: number) {
         check(depth < 13 && nodes.length <= 8192, 'instance depth or count');
@@ -79,6 +81,10 @@ function stage(p: Project, s: Scene, meshes: Record<string, Mesh>): Stage {
             for (const [i, t] of instances.entries()) {
                 const id = prefix + key + (repeat ? '@' + i : '');
                 if (n.mesh) faces += meshes[n.mesh].indices.length / 3;
+                if (n.mesh && n.morph) {
+                    shapeVertices += (meshes[n.mesh].positions.length / 3) * n.morph.targets.length;
+                    check(shapeVertices <= MAX_SHAPE_VERTICES, 'expanded shape budget');
+                }
                 if (n.joints && n.mesh) {
                     jointCount += n.joints.length;
                     skinVertices += meshes[n.mesh].positions.length / 3;
@@ -140,6 +146,7 @@ type GeometryResource = Resource<CompiledMesh> & { base: Mesh; quality?: string 
 export class ProjectCompiler {
     private meshes = new Map<string, GeometryResource>();
     private textures = new Map<string, Resource<ReturnType<typeof texturePixels>>>();
+    private shapePairs?: ShapePairs;
     async compile(input: Project | string, options: CompileOptions = {}): Promise<CompiledProject> {
         options.signal?.throwIfAborted();
         // Parsed file data already belongs to this job. Live objects need a
@@ -198,6 +205,7 @@ export class ProjectCompiler {
                 next.set(name, { key, value, base, quality });
                 meshes[name] = value;
             }
+        const shapePairs = validateShapeTopology(p, meshes, this.shapePairs);
         for (const [name, recipe] of Object.entries(p.textures)) {
             const key = JSON.stringify(recipe),
                 old = this.textures.get(name);
@@ -214,6 +222,7 @@ export class ProjectCompiler {
         }
         this.meshes = next;
         this.textures = maps;
+        this.shapePairs = shapePairs;
         return {
             meshes,
             materials: p.materials,

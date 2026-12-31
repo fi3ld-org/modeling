@@ -13,9 +13,8 @@ static func vectors(data:String) -> PackedVector3Array:
         out[i]=Vector3(raw[3*i],raw[3*i+1],raw[3*i+2])
     return out
 
-static func build(data:Dictionary) -> ArrayMesh:
+static func build(data:Dictionary,arrays:Array=[]) -> ArrayMesh:
     var mesh:=ArrayMesh.new()
-    var arrays:=[]
     arrays.resize(Mesh.ARRAY_MAX)
     arrays[Mesh.ARRAY_VERTEX]=vectors(data.vertices)
     arrays[Mesh.ARRAY_NORMAL]=vectors(data.normals)
@@ -161,6 +160,7 @@ static func retained_nodes(stage:Dictionary,animated:Dictionary)->Dictionary:
     for key in animated: keep[key] = true
     if stage.camera.has("follow"): keep[stage.camera.follow] = true
     for n in stage.nodes:
+        if n.has("morph"):keep[n.id]=true
         if n.has("joints"):
             keep[n.id]=true
             for key in n.joints:keep[key]=true

@@ -5,7 +5,9 @@ const Motion=preload("res://motion.gd")
 const Controller=preload("res://controller.gd")
 const Take=preload("res://take.gd")
 const Rig=preload("res://rig.gd")
+const Shapes=preload("res://shapes.gd")
 var rig:=Rig.new()
+var shapes:=Shapes.new()
 var skins=preload("res://skin.gd").new()
 var camera:=Camera3D.new()
 var parts:={}
@@ -61,12 +63,16 @@ func load_data(data:Dictionary)->bool:
     var textures:={}
     var old_meshes:=0
     var old_textures:=0
+    var next_shapes:=Shapes.new()
+    if not next_shapes.collect(data.scenes,shapes):return false
     for key in data.meshes:
         if data.meshes[key]==null:
             if not meshes.has(key):return false
             geometry[key]=meshes[key]
+            next_shapes.reuse(key,meshes[key],shapes)
             old_meshes+=1
-        else:geometry[key]=Geometry.build(data.meshes[key])
+        else:geometry[key]=Geometry.build(data.meshes[key],next_shapes.sources.get(key,[]))
+    if not next_shapes.prepare(geometry,meshes,shapes):return false
     for key in data.textures:
         if data.textures[key]==null:
             if not maps.has(key):return false
@@ -81,6 +87,7 @@ func load_data(data:Dictionary)->bool:
     pack={"entry":data.entry,"scenes":data.scenes,"materials":data.materials,"takes":takes.duplicate(true)}
     pickers.clear()
     meshes=geometry
+    shapes=next_shapes
     maps=textures
     reused={"meshes":old_meshes,"textures":old_textures}
     styles.clear()
@@ -171,7 +178,7 @@ func enter(key:String,animate:bool)->void:
             else:motion.append(track)
     for group in groups:draw_batch(group)
     rig.bind(stage.nodes,parts)
-    skins.bind(stage.nodes,parts)
+    skins.bind(stage.nodes,parts,meshes,shapes)
     if stage.has("game"):
         game=Controller.new()
         game.bind(container,stage.game,parts[stage.game.player],gravity)
@@ -200,7 +207,7 @@ func transform_for(key:String)->Transform3D:
     return parent.global_transform*Geometry.transform_of(n)
 
 func pose(finish:=true)->void:
-    Motion.animate(motion,stage.channels,parts,cam,elapsed,started)
+    Motion.animate(motion,stage.channels,parts,cam,elapsed,started,skins.instances)
     for shader in water:shader.set_shader_parameter("clock",elapsed)
     if finish:finish_pose()
 

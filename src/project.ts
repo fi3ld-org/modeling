@@ -84,9 +84,20 @@ export function editProject(project: Project, edits: readonly Edit[]): Project {
     finiteJson(edits);
     const next = structuredClone(project);
     let remainingCorners = 1_000_000;
+    let remainingCopyBytes = 2_000_000;
     for (const step of structuredClone(edits) as readonly Edit[]) {
         id(step.id);
         switch (step.op) {
+            case 'copyMesh': {
+                only(step, 'op id from', 'mesh copy');
+                const mesh = reference(step.from, next.meshes, 'mesh');
+                check(!Object.hasOwn(next.meshes, step.id), 'mesh already exists ' + step.id);
+                // Charge copies even if removed later in the same batch.
+                remainingCopyBytes -= new TextEncoder().encode(JSON.stringify(mesh)).length;
+                check(remainingCopyBytes >= 0, 'mesh copy budget');
+                next.meshes[step.id] = structuredClone(mesh);
+                break;
+            }
             case 'put':
             case 'remove': {
                 only(
@@ -229,10 +240,14 @@ export function editProject(project: Project, edits: readonly Edit[]): Project {
                 break;
             case 'node':
             case 'removeNode':
+            case 'morph':
+            case 'removeMorph':
             case 'transform': {
                 only(
                     step,
-                    step.op === 'removeNode' ? 'op id scene model' : 'op id scene model value',
+                    step.op === 'removeNode' || step.op === 'removeMorph'
+                        ? 'op id scene model'
+                        : 'op id scene model value',
                     'node edit'
                 );
                 check(
@@ -249,7 +264,13 @@ export function editProject(project: Project, edits: readonly Edit[]): Project {
                 } else {
                     const node = reference(step.id, owner.nodes, 'node');
                     if (step.op === 'removeNode') delete owner.nodes[step.id];
-                    else {
+                    else if (step.op === 'removeMorph') {
+                        check(node.morph, 'missing morph');
+                        delete node.morph;
+                    } else if (step.op === 'morph') {
+                        check(step.value, 'morph value');
+                        node.morph = step.value;
+                    } else {
                         check(step.value, 'transform value');
                         only(step.value, 'position rotation scale', 'transform');
                         transform(step.value);

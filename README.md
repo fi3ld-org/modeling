@@ -193,6 +193,56 @@ range from zero to one, with defaults of one and zero. Use up to 256 points
 per path, 128 strokes and 2,048 segments per texture. The compiler budgets
 four million texel visits per document across the raster and blend passes.
 
+## Shape keys
+
+Use the same vertex slots to draw a new pose. For a cloth panel with four
+controls, copy its recipe, lift the upper edge and animate the result.
+The existing material, texture coordinates and painted influences stay on
+the base. This example starts with an empty file.
+
+```js
+import { emptyProject, editProject, compileProject } from './dist/index.js'
+
+const waving = editProject(emptyProject(), [
+    {op:'put',collection:'meshes',id:'panel',value:{
+        kind:'cage', levels:2, positions:[-1,-1,0,1,-1,0,1,1,0,-1,1,0],
+        quads:[0,1,2,3]
+    }},
+    {op:'node',scene:'main',id:'flag',value:{mesh:'panel'}},
+    {op:'copyMesh',from:'panel',id:'raised'},
+    {op:'shapeCage',id:'raised',points:[2,3],move:[0,0,0.6]},
+    {op:'morph',scene:'main',id:'flag',value:{targets:['raised']}},
+    {op:'put',collection:'clips',id:'gust',value:{
+        duration:2,loop:true,tracks:[{
+            node:'flag',property:'weights',interpolation:'smooth',
+            keys:[[0,0],[1,1],[2,0]]
+        }]
+    }},
+    {op:'scene',id:'main',value:{clips:['gust']}}
+])
+const compiled = await compileProject(waving)
+```
+
+`copyMesh` needs a fresh ID. It copies the local recipe and modifier stack.
+The two recipes can then change independently. A solid keeps its operand
+references. Each batch can copy up to two million bytes of recipes.
+
+On a mesh part, `morph.targets` names one to eight distinct local meshes.
+Each must preserve the order of render vertices, triangle indices and seam
+copies. Use `weights` inside `morph` for the resting pose. Each animated key
+contains the time in seconds followed by one weight per target. Use weights in
+the range 0 to 1 with a sum of at most 1. The base takes the remaining weight.
+The default pose uses the base alone. Choose linear (default), step or smooth
+interpolation. The blend affects positions and normals before skinning.
+The GLB exporter writes mesh deltas and each instance's weights.
+
+Keep the shape part free of detail levels, water, a body or a direct repeat.
+Repeat its parent model to share a shape. One scene supports up to one million
+vertex and target pairs after expansion. Use `removeMorph` with the part ID
+and its scene or model after removing its weight channels in the same batch.
+Matching indices cannot guarantee a good transition between poses. Check
+intermediate silhouettes and folds from more than one angle.
+
 ## Animation and play
 
 A model can instance another model. A scene adds a camera, lights, optional
@@ -323,7 +373,9 @@ cycles, unsafe dimensions and excessive expanded geometry. Keep geometry recipes
 small. `packProject` produces derived buffers for the player, with winding adjusted
 to Godot. With a second argument, the exact previously acknowledged compiled
 project, unchanged meshes, textures, expanded node lists and animation tracks can be
-null to reuse the player's resources. A dropped key deletes a resource. Use complete buffers after any
+null to reuse the player's resources. Treat compiled buffers as read-only.
+The compiler can then reuse verified pairs of base and target meshes after
+changes to poses, cameras or weights. A dropped key deletes a resource. Use complete buffers after any
 unconfirmed delivery or player restart. Feed it compiled data from a validated project. Never treat arbitrary
 archives, Godot scripts or packed renderer data as editable documents.
 

@@ -6,6 +6,7 @@ import { bounds } from './geometry/math.ts';
 import { Binary, VERTEX, INDEX, png, present } from './gltf/binary.ts';
 import { animation, quaternion, lookAt } from './gltf/animation.ts';
 import { skinAttributes, skinBindings } from './gltf/skin.ts';
+import { shapeTargets, type ShapeNode } from './gltf/shapes.ts';
 
 function linear(hex: string) {
     return [1, 3, 5].map((i) => {
@@ -50,6 +51,7 @@ type Node = {
     name: string;
     mesh?: number;
     skin?: number;
+    weights?: number[];
     children?: number[];
     camera?: number;
     translation?: Vec3;
@@ -60,7 +62,7 @@ type Node = {
 
 /**
  * Export the visible nodes of one compiled stage, sharing mesh buffers across materials.
- * Includes a fixed camera and one pass of keyed node transforms. Rotation curves use up to 16
+ * Includes a fixed camera and one pass of keyed transforms and shape weights. Rotations use up to 16
  * samples per interval. Game rules, physics, shader motion, environment effects, procedural
  * oscillation and camera tracking stay in the editable project.
  */
@@ -79,6 +81,8 @@ export function exportGlb(project: CompiledProject, scene: string = project.entr
         meshIds = new Map<string, number>();
     const buffers = new Map<string, { attributes: Record<string, number>; indices: number }>();
     const influences = new Map<string, ReturnType<typeof skinAttributes>>();
+    const target = shapeTargets(project.meshes, bin);
+    const shapeNodes = new Map<string, ShapeNode>();
 
     function material(name?: string) {
         const key = name ?? '';
@@ -104,9 +108,9 @@ export function exportGlb(project: CompiledProject, scene: string = project.entr
         return id;
     }
 
-    function mesh(name: string, style?: string, jointCount = 0) {
+    function mesh(name: string, style?: string, jointCount = 0, targetNames?: string[]) {
         const variant = name + '/' + jointCount;
-        const key = variant + '/' + (style ?? '');
+        const key = variant + '/' + (style ?? '') + '/' + (targetNames?.join(',') ?? '');
         const found = meshIds.get(key);
         if (found !== undefined) return found;
         let primitive = buffers.get(name);
@@ -131,8 +135,13 @@ export function exportGlb(project: CompiledProject, scene: string = project.entr
             }
             primitive = { ...primitive, attributes: { ...primitive.attributes, ...skin } };
         }
+        const targets = targetNames?.map((t) => target(name, t));
         const id =
-            meshes.push({ name, primitives: [{ ...primitive, material: material(style) }] }) - 1;
+            meshes.push({
+                name,
+                primitives: [{ ...primitive, material: material(style), targets }],
+                extras: targetNames ? { targetNames } : undefined,
+            }) - 1;
         meshIds.set(key, id);
         return id;
     }
@@ -142,6 +151,16 @@ export function exportGlb(project: CompiledProject, scene: string = project.entr
         skins: object[] = [],
         pending: BuiltPart[] = [],
         ids = new Map<string, number>();
+    function draw(part: BuiltPart, index: number) {
+        const { mesh: name, joints, material, morph } = part;
+        check(name, 'glTF draw mesh');
+        const node = nodes[index];
+        node.mesh = mesh(name, material, joints?.length, morph?.targets);
+        if (morph) {
+            node.weights = morph.weights ?? morph.targets.map(() => 0);
+            shapeNodes.set(part.id, { node: index, count: morph.targets.length });
+        }
+    }
     for (const part of stage.nodes) {
         const parent = part.parent ? ids.get(part.parent) : undefined;
         if (part.hidden || (part.parent && parent === undefined)) continue;
@@ -151,15 +170,15 @@ export function exportGlb(project: CompiledProject, scene: string = project.entr
             rotation: part.rotation ? quaternion(part.rotation) : undefined,
             scale: part.scale,
         };
+        const index = nodes.push(node) - 1;
         if (part.joints) pending.push(part);
-        else if (part.mesh) node.mesh = mesh(part.mesh, part.material);
+        else if (part.mesh) draw(part, index);
         if (part.light) {
             const { color, range, energy } = part.light;
             const light =
                 lights.push({ type: 'point', color: linear(color), range, intensity: energy }) - 1;
             node.extensions = { KHR_lights_punctual: { light } };
         }
-        const index = nodes.push(node) - 1;
         ids.set(part.id, index);
         if (parent === undefined) roots.push(index);
         else (nodes[parent].children ??= []).push(index);
@@ -170,10 +189,11 @@ export function exportGlb(project: CompiledProject, scene: string = project.entr
         // glTF applies only the joint hierarchy to skinned geometry.
         const bind = skinBindings(stage.nodes, ids, bin);
         for (const piece of pending) {
-            check(piece.mesh && piece.joints, 'glTF skin mesh');
+            check(piece.joints, 'glTF skin joints');
             const skin = skins.push(bind(piece, piece.joints)) - 1;
-            const index = mesh(piece.mesh, piece.material, piece.joints.length);
-            roots.push(nodes.push({ name: piece.id + '#skin', mesh: index, skin }) - 1);
+            const index = nodes.push({ name: piece.id + '#skin', skin }) - 1;
+            draw(piece, index);
+            roots.push(index);
         }
     }
     const { camera, environment } = stage;
@@ -221,6 +241,6 @@ export function exportGlb(project: CompiledProject, scene: string = project.entr
         cameras: [projection],
         extensionsUsed: [...used],
         extensions: { KHR_lights_punctual: { lights } },
-        animations: animation(stage, ids, bin),
+        animations: animation(stage, ids, shapeNodes, bin),
     });
 }

@@ -5,25 +5,32 @@ const Geometry=preload("res://mesh.gd")
 static func point(key:Array) -> Vector3:
     return Vector3(key[1],key[2],key[3])
 
-static func sample(track:Dictionary, time:float) -> Vector3:
+static func sample(track:Dictionary,time:float):
     var keys:Array=track["keys"]
-    var t:=fposmod(time,track.duration) if track.loop else time
     var last:=keys.size()-1
-    if t<=keys[0][0]:return point(keys[0])
-    if t>=keys[last][0]:return point(keys[last])
+    var t:=fposmod(time,track.duration) if track.loop else time
     var a:=0
     var b:=last
+    if t<=keys[0][0]:b=0
+    elif t>=keys[last][0]:a=last
     while b-a>1:
         var middle:=(a+b)>>1
         if keys[middle][0]<=t: a=middle
         else:b=middle
+    var f:float=(t-keys[a][0])/(keys[b][0]-keys[a][0]) if a!=b else 0.0
+    var mode:String=track.get("interpolation","linear")
+    if mode=="step":f=0.0
+    elif mode=="smooth":f=smoothstep(0.0,1.0,f)
+    if track.property=="weights":
+        var values:=PackedFloat32Array()
+        values.resize(keys[a].size()-1)
+        for i in values.size():values[i]=lerpf(keys[a][i+1],keys[b][i+1],f)
+        return values
     var first:=point(keys[a])
+    if f==0.0:return first
     var second:=point(keys[b])
-    var f:float=(t-keys[a][0])/(keys[b][0]-keys[a][0])
-    match track.get("interpolation","linear"):
-        "step": return first
-        "smooth": return first.lerp(second,smoothstep(0.0,1.0,f))
-        "cubic": return first.cubic_interpolate(second,point(keys[maxi(0,a-1)]),point(keys[mini(last,b+1)]),f)
+    if mode=="cubic":
+        return first.cubic_interpolate(second,point(keys[maxi(0,a-1)]),point(keys[mini(last,b+1)]),f)
     return first.lerp(second,f)
 
 # Targets started by a cue hold their first pose until the trigger fires.
@@ -49,10 +56,11 @@ static func weight(m:Dictionary,n:Dictionary,clock:float,controller)->float:
     var value:=sin(TAU*x+phase)
     return amplitude*(0.5*(value+1) if m.wave=="pulse" else value)
 
-static func animate(entries:Array,channels:Array,nodes:Dictionary,cam:Dictionary,t:float,started:Dictionary) -> void:
+static func animate(entries:Array,channels:Array,nodes:Dictionary,cam:Dictionary,t:float,started:Dictionary,instances:Dictionary) -> void:
     for track in channels:
-        var v:=sample(track,local_time(track.node,t,started))
-        if track.node=="camera":cam[track.property]=v
+        var v=sample(track,local_time(track.node,t,started))
+        if track.property=="weights":instances[track.node].set_weights(v)
+        elif track.node=="camera":cam[track.property]=v
         else:nodes[track.node].set(track.property,v)
     apply(entries,t,started,null)
 

@@ -36,12 +36,22 @@ export type Texture = {
     frequency?: number;
     size?: number;
 };
-export type Track = {
+export type VectorTrack = {
     node: string;
     property: 'position' | 'rotation' | 'scale' | 'target';
     interpolation?: 'step' | 'linear' | 'smooth' | 'cubic';
     keys: Array<[seconds: number, x: number, y: number, z: number]>;
 };
+/** One weight per target in the local part's authored order. */
+export type WeightTrack = {
+    node: string;
+    property: 'weights';
+    interpolation?: 'step' | 'linear' | 'smooth';
+    keys: Array<[seconds: number, ...weights: number[]]>;
+};
+export type Track = VectorTrack | WeightTrack;
+/** Each target is a mesh recipe in the same file. The base keeps the remaining weight. */
+export type Morph = { targets: string[]; weights?: number[] };
 export type Clip = { duration: number; loop?: boolean; tracks: Track[] };
 export type Repeat =
     | { kind: 'line'; count: number; step: Vec3; rotation?: Vec3 }
@@ -88,6 +98,7 @@ export type Part = Transform & {
     ik?: { joint: string; tip: string; target: string; pole: string };
     /** One local node per influence, in the order of the mesh's binding. */
     joints?: string[];
+    morph?: Morph;
     light?: { color: string; energy: number; range: number };
     hidden?: boolean;
 };
@@ -187,6 +198,9 @@ export type Edit =
     | { op: 'cue'; scene: string; id: string; value: Cue }
     | { op: 'removeCue'; scene: string; id: string }
     | { op: 'node' | 'removeNode'; scene?: string; model?: string; id: string; value?: Part }
+    | { op: 'copyMesh'; id: string; from: string }
+    | { op: 'morph'; scene?: string; model?: string; id: string; value: Morph }
+    | { op: 'removeMorph'; scene?: string; model?: string; id: string }
     | { op: 'transform'; scene?: string; model?: string; id: string; value: Transform }
     | { op: 'modifier'; id: string; index?: number; value: Modifier }
     | { op: 'removeModifier'; id: string; index: number }

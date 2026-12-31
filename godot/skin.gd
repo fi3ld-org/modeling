@@ -1,6 +1,7 @@
 extends RefCounted
 
 const Surface=preload("res://skin_surface.gd")
+const Shapes=preload("res://shapes.gd")
 
 # One flat render skeleton per draw. Its bones mirror the existing scene
 # hierarchy in the mesh's local frame, including controllers and solved rigs.
@@ -9,7 +10,10 @@ class Instance:
     var holder:Node3D
     var visual:MeshInstance3D
     var surface:Surface
-    var skeleton:=Skeleton3D.new()
+    var skeleton:Skeleton3D
+    var morph:Shapes.Binding
+    var mix:=PackedFloat32Array()
+    var base_weight:=1.0
     var links:Array[Node3D]=[]
     var parents:=PackedInt32Array()
     var frames:Array[Transform3D]=[]
@@ -42,15 +46,29 @@ class Instance:
         for i in range(1,links.size()):
             frames[i]=frames[parents[i]]*links[i].transform
 
-    func bind(node:Dictionary,parts:Dictionary)->bool:
+    func bind(node:Dictionary,parts:Dictionary,meshes:Dictionary,shapes:Shapes)->bool:
         holder=parts.get(node.id)
         if not holder:return false
         for child in holder.get_children():
             if child is MeshInstance3D:
                 visual=child
                 break
-        if not visual or not visual.mesh or not visual.mesh.has_meta("skin"):return false
-        surface=visual.mesh.get_meta("skin")
+        if not visual or not visual.mesh:return false
+        if node.has("morph"):
+            morph=shapes.bind(node,meshes)
+            if not morph:return false
+            surface=morph.surface
+            visual.mesh=morph.mesh
+            var weights:=PackedFloat32Array(node.morph.get("weights",[]))
+            weights.resize(morph.targets.size())
+            set_weights(weights)
+            if not node.has("joints"):
+                set_envelope(morph.envelope)
+                return true
+        else:
+            if not visual.mesh.has_meta("skin"):return false
+            surface=visual.mesh.get_meta("skin")
+            visual.mesh=surface.mesh
         if not surface.mesh or surface.max_bone>=node.joints.size():return false
         if node.joints.is_empty():return false
         var root:Node3D=parts.get(node.joints[0])
@@ -67,6 +85,7 @@ class Instance:
             slots.append(slot)
         update_frames()
         var skin:=Skin.new()
+        skeleton=Skeleton3D.new()
         for i in slots.size():
             var rest:=frames[slots[i]]
             if not rest.is_finite() or rest.basis.determinant()==0.0:return false
@@ -76,12 +95,37 @@ class Instance:
         holder.add_child(skeleton)
         visual.skin=skin
         visual.skeleton=visual.get_path_to(skeleton)
-        visual.mesh=surface.mesh
         poses.resize(slots.size())
         palette.resize(slots.size())
         return true
 
+    func set_weights(values:PackedFloat32Array)->void:
+        if mix==values:return
+        base_weight=1.0
+        for i in values.size():
+            if mix.is_empty() or mix[i]!=values[i]:visual.set_blend_shape_value(i,values[i])
+            base_weight-=values[i]
+        mix=values
+        invalidate()
+
+    func describe(result:Dictionary)->void:
+        if skeleton:
+            result.skinned=true
+            result.jointCount=slots.size()
+        if morph:
+            result.morphed=true
+            result.weights=Array(mix)
+
+    func invalidate()->void:
+        if not vertices.is_empty():vertices=PackedVector3Array()
+        picker=null
+
+    func set_envelope(box:AABB)->void:
+        coarse=box.grow(maxf(0.00001,box.size.length()*0.000001))
+        visual.custom_aabb=coarse
+
     func solve()->void:
+        if not skeleton:return
         update_frames()
         var dirty:=false
         for i in slots.size():
@@ -96,14 +140,13 @@ class Instance:
         # A convex blend of transformed vertices lies inside the union box of
         # the transformed joint supports. No per-frame CPU vertex loop.
         var first:=true
+        var bounds_box:AABB
         for i in surface.support:
-            var box:AABB=palette[i]*surface.support[i]
-            coarse=box if first else coarse.merge(box)
+            var box:AABB=palette[i]*(morph.envelope if morph else surface.support[i])
+            bounds_box=box if first else bounds_box.merge(box)
             first=false
-        coarse=coarse.grow(maxf(0.00001,coarse.size.length()*0.000001))
-        visual.custom_aabb=coarse
-        vertices=PackedVector3Array()
-        picker=null
+        set_envelope(bounds_box)
+        invalidate()
 
     # Exact CPU evaluation is lazy and belongs to this pose only. Reuse it
     # between bounds, intersections and pointer queries at a paused frame.
@@ -112,11 +155,21 @@ class Instance:
         vertices.resize(surface.vertices.size())
         var weights:=surface.weights
         var bones:=surface.bones
+        # Match Compatibility's transform-feedback passes. It skips negligible
+        # intermediate weights but always draws the final shape.
+        var active:=PackedInt32Array()
+        for j in mix.size():
+            if j+1==mix.size() or not is_zero_approx(mix[j]):active.append(j)
         for i in vertices.size():
             var point:=surface.vertices[i]
-            var posed:=Vector3.ZERO
-            for j in range(4*i,4*i+4):
-                if weights[j]>0.0:posed+=(palette[bones[j]]*point)*weights[j]
+            if morph:
+                point*=base_weight
+                for j in active:point+=morph.targets[j][i]*mix[j]
+            var posed:=point
+            if skeleton:
+                posed=Vector3.ZERO
+                for j in range(4*i,4*i+4):
+                    if weights[j]>0.0:posed+=(palette[bones[j]]*point)*weights[j]
             vertices[i]=posed
             exact=exact.expand(posed) if i else AABB(posed,Vector3.ZERO)
         return exact
@@ -155,20 +208,20 @@ class Instance:
         var c:=surface.indices[first+1]
         var w:=Geometry3D.get_triangle_barycentric_coords(hit.position,vertices[a],vertices[b],vertices[c])
         var point:=surface.vertices[a]*w.x+surface.vertices[b]*w.y+surface.vertices[c]*w.z
-        result.skinned=true
+        describe(result)
         result.barycentric=[w.x,w.y,w.z]
         result.localPosedPoint=result.localPoint
         result.localPoint=[point.x,point.y,point.z]
 
 var instances:={}
 
-func bind(nodes:Array,parts:Dictionary)->bool:
+func bind(nodes:Array,parts:Dictionary,meshes:Dictionary,shapes:Shapes)->bool:
     instances.clear()
     for node in nodes:
-        if not node.has("joints"):continue
+        if not node.has("joints") and not node.has("morph"):continue
         var item:=Instance.new()
-        if not item.bind(node,parts):
-            item.skeleton.free()
+        if not item.bind(node,parts,meshes,shapes):
+            if item.skeleton:item.skeleton.free()
             instances.clear()
             return false
         instances[node.id]=item

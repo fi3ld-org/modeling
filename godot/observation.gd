@@ -53,9 +53,7 @@ static func info(stage,key:String,include_bounds:=true)->Dictionary:
         var pixel:=camera.unproject_position(p)
         item.pixel=[pixel.x,pixel.y]
     item.visible=part_visible(stage,key)
-    if stage.skins.instances.has(key):
-        item.skinned=true
-        item.jointCount=n.joints.size()
+    if stage.skins.instances.has(key):stage.skins.instances[key].describe(item)
     if include_bounds and n.has("mesh"):
         var bounds:AABB=t*local_bounds(stage,key)
         item.mesh=n.mesh

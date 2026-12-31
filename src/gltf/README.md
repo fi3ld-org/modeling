@@ -28,11 +28,23 @@ const bytes = exportGlb(compiled, 'main');
   texture tiling, unlit materials and high emissive strength. Unlit surfaces use the base color.
 - The camera is fixed at the authored position and target. Orthographic cameras use square
   framing. Sun and point lights use `KHR_lights_punctual`. Lighting can differ between viewers.
-- The single optional animation plays one pass of the visible nodes' keyed transforms. Position
+- The single optional animation plays one pass of the visible nodes' keyed transforms and shape weights. Position
   and scale use stepped, linear or cubic Hermite interpolation with tangents in units per second.
   Rotation uses quaternions sampled from the YXZ Euler curves. Sampling is bounded at 16
   segments per interval. Add intermediate source keys for very fast turns. Repeated models
   reuse animation samplers. Looping and independent clock rates belong to the player.
+
+## Shape keys
+
+A part with `morph` exports one glTF morph target per target mesh, in authored order.
+The mesh's `extras.targetNames` preserves their names for editors that read this convention.
+Positions and normals are local offsets from the base. The base keeps its UVs and triangles.
+Instances with the same base and targets share these offsets, even across material changes.
+Each instance carries its own rest weights, defaulting to zero.
+
+The `weights` animation channel plays stepped, linear or smooth changes. Smooth curves use
+zero-tangent cubic Hermite interpolation. On a skinned part the drawing node receives these
+weights and the pivot receives transform keys. Shape changes apply before joint motion.
 
 ## Skinned meshes
 
@@ -56,11 +68,12 @@ The file embeds no scripts, file paths or external references.
 
 ## Verification
 
-Run the [binary and animation tests](../../tests/gltf.test.mjs) and
-[skin tests](../../tests/gltf-skin.test.mjs) with `node --test tests/gltf*.test.mjs`
+Run the [binary and animation tests](../../tests/gltf.test.mjs),
+[skin tests](../../tests/gltf-skin.test.mjs) and [shape tests](../../tests/gltf-shapes.test.mjs)
+with `node --test tests/gltf*.test.mjs`
 from the package root. They use built-in Node modules to
 inspect chunk alignment, index widths, winding, sampler reuse, materials and CRC-checked PNGs.
-The skin tests reconstruct vertex positions from the binary at rest and in the first pose.
+The skin and shape tests reconstruct vertices from the binary at rest and in the first pose.
 
 For an independent check, run the [Khronos glTF Validator](https://github.com/KhronosGroup/glTF-Validator)
 on a generated file. The optional validator package can also consume bytes in memory, without

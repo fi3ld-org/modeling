@@ -16,6 +16,7 @@ export const playerFiles = Object.freeze([
     'take.gd',
     'skin.gd',
     'skin_surface.gd',
+    'shapes.gd',
     'materials.gd',
     'capture.gd',
     'observation.gd',

@@ -14,6 +14,7 @@ import { estimateMesh } from './geometry/index.ts';
 import { INK_BUDGET, validateInk } from './ink.ts';
 import { validateLevels } from './levels.ts';
 import { validateRig } from './rig.ts';
+import { validateMorph, validateWeightTrack } from './shapes.ts';
 import { validateSkin } from './skin.ts';
 import { validateTakes } from './take.ts';
 import type {
@@ -140,7 +141,7 @@ function repeat(r: Repeat) {
 function part(n: Part, p: Project) {
     only(
         n,
-        'position rotation scale parent mesh material model repeat body motion light hidden aim ik joints',
+        'position rotation scale parent mesh material model repeat body motion light hidden aim ik joints morph',
         'part'
     );
     transform(n);
@@ -148,6 +149,7 @@ function part(n: Part, p: Project) {
     if (n.mesh !== undefined) reference(n.mesh, p.meshes, 'mesh');
     if (n.material !== undefined) reference(n.material, p.materials, 'material');
     if (n.model !== undefined) reference(n.model, p.models, 'model');
+    if (n.morph !== undefined) validateMorph(n, p);
     if (n.joints !== undefined) {
         check(
             n.mesh && !n.repeat && !n.body && !n.model,
@@ -275,6 +277,11 @@ function model(m: Model, p: Project, scene: boolean) {
                 else {
                     const target = reference(t.node, m.nodes, 'clip target');
                     check(!target.repeat && t.property !== 'target', 'clip target');
+                    if (t.property === 'weights')
+                        check(
+                            target.morph && target.morph.targets.length === t.keys[0].length - 1,
+                            'weight track must match the target shapes'
+                        );
                 }
                 const channel = t.node + '.' + t.property;
                 check(!channels.has(channel), 'overlapping tracks');
@@ -361,6 +368,7 @@ function sceneData(s: Scene, p: Project) {
 // Reserve at most a second base project's worth of index data. A requested
 // reduction can stop early when it reaches the author's error threshold.
 export const MAX_EXTRA_TRIANGLES = 600000;
+export const MAX_SHAPE_VERTICES = 1_000_000;
 
 /** Validate the whole document, including inactive assets, before accepting any edit. */
 export function validateProject(input: unknown): asserts input is Project {
@@ -470,15 +478,19 @@ export function validateProject(input: unknown): asserts input is Project {
         for (const t of clip.tracks) {
             only(t, 'node property keys interpolation', 'track');
             id(t.node);
-            check(['position', 'rotation', 'scale', 'target'].includes(t.property), 'channel');
+            check(
+                ['position', 'rotation', 'scale', 'target', 'weights'].includes(t.property),
+                'channel'
+            );
             check(
                 ['step', 'linear', 'smooth', 'cubic'].includes(t.interpolation ?? 'linear'),
                 'interpolation'
             );
             check(Array.isArray(t.keys) && t.keys.length > 0 && t.keys.length <= 2048, 'keyframes');
+            if (t.property === 'weights') validateWeightTrack(t);
             let before = -1;
             for (const key of t.keys) {
-                vector(key, 4, -86400, 86400);
+                if (t.property !== 'weights') vector(key, 4, -86400, 86400);
                 check(
                     key[0] >= 0 &&
                         Math.fround(key[0]) > Math.fround(before) &&
@@ -500,7 +512,7 @@ export function validateProject(input: unknown): asserts input is Project {
     const count = (m: Model, depth: number): number[] => {
         check(depth < 13, 'model cycle or depth');
         // Additive counts followed by maximum depth across nested models.
-        const totals = [0, 0, 0, 0, 0, 0, 0, 1];
+        const totals = [0, 0, 0, 0, 0, 0, 0, 0, 1];
         for (const name of m.clips ?? []) totals[4] += p.clips[name].tracks.length;
         for (const n of Object.values(m.nodes)) {
             const copies = n.repeat?.count ?? 1;
@@ -517,24 +529,27 @@ export function validateProject(input: unknown): asserts input is Project {
                 n.motion?.length ?? 0,
                 n.joints?.length ?? 0,
                 n.joints && n.mesh ? vertexBounds.get(n.mesh)! : 0,
+                n.morph && n.mesh ? vertexBounds.get(n.mesh)! * n.morph.targets.length : 0,
             ];
             if (n.model) {
                 const child = costs.get(n.model) ?? count(p.models[n.model], depth + 1);
                 costs.set(n.model, child);
                 for (let i = 0; i < cost.length; i++) cost[i] += child[i];
-                totals[7] = Math.max(totals[7], 1 + child[7]);
+                totals[8] = Math.max(totals[8], 1 + child[8]);
             }
             for (let i = 0; i < cost.length; i++) totals[i] += copies * cost[i];
         }
+        const [nodes, lights, bodies, faces, motions, joints, skinned, shaped, levels] = totals;
+        check(shaped <= MAX_SHAPE_VERTICES, 'expanded shape budget');
         check(
-            totals[7] <= 13 &&
-                totals[5] <= 4096 &&
-                totals[6] <= 350000 &&
-                totals[0] <= 8192 &&
-                totals[1] <= 32 &&
-                totals[2] <= 512 &&
-                totals[3] <= 2500000 &&
-                totals[4] <= 4096,
+            levels <= 13 &&
+                joints <= 4096 &&
+                skinned <= 350000 &&
+                nodes <= 8192 &&
+                lights <= 32 &&
+                bodies <= 512 &&
+                faces <= 2500000 &&
+                motions <= 4096,
             'scene budget'
         );
         return totals;
