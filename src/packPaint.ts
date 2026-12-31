@@ -3,6 +3,7 @@ import { buildMesh, estimateMesh, islandAtTriangle } from './geometry/index.ts';
 import { checkTextureSize, validateInk } from './ink.ts';
 import { checkInkIsland } from './inkIsland.ts';
 import type { Project } from './types.ts';
+import { expandGenerators } from './generators.ts';
 
 export type PackPaint = {
     op: 'packPaint';
@@ -17,15 +18,14 @@ export type PackPaint = {
 /** A single layer stack in source UVs belongs on one surface. Keep repeated
  * patterns and textures shared with other meshes out of this operation. */
 function checkBinding(p: Project, id: string, texture: string) {
-    for (const table of [p.models, p.scenes]) {
-        for (const owner of Object.values(table)) {
-            for (const node of Object.values(owner.nodes)) {
-                if (!node.mesh || !node.material) continue;
-                const m = p.materials[node.material];
-                if (m?.texture !== texture) continue;
-                check(node.mesh === id, 'copy the shared texture before packing one mesh');
-                check((m.uvScale ?? 1) === 1 && !m.water, 'use an untiled surface to pack paint');
-            }
+    const expanded = expandGenerators(p);
+    for (const owner of [...Object.values(expanded.models), ...Object.values(expanded.scenes)]) {
+        for (const node of Object.values(owner.nodes)) {
+            if (!node.mesh || !node.material) continue;
+            const m = p.materials[node.material];
+            if (m?.texture !== texture) continue;
+            check(node.mesh === id, 'copy the shared texture before packing one mesh');
+            check((m.uvScale ?? 1) === 1 && !m.water, 'use an untiled surface to pack paint');
         }
     }
 }

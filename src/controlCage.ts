@@ -40,6 +40,10 @@ export function checkCagePaint(project: Project, id: string) {
         !project.skins?.[id]?.paint?.length,
         'reset painted weights before changing cage topology'
     );
+    check(
+        !project.skins?.[id]?.surface?.seeds?.length,
+        'reset surface seeds before changing cage topology'
+    );
 }
 
 // Called inside editProject after cloning the batch. Keep control IDs stable,

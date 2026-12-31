@@ -1,6 +1,22 @@
 import type { CompiledProject, CompiledMesh, Stage } from './compile.ts';
 function base64(input: ArrayBufferView) {
     const bytes = new Uint8Array(input.buffer, input.byteOffset, input.byteLength);
+    // Avoid allocating an argument and a UTF-16 code unit per byte on large
+    // texture/mesh transfers. Keep the fallback for older browser engines.
+    if ('toBase64' in bytes && typeof bytes.toBase64 === 'function')
+        return bytes.toBase64() as string;
+    const node = (
+        globalThis as {
+            Buffer?: {
+                from(
+                    a: ArrayBufferLike,
+                    start: number,
+                    length: number
+                ): { toString(encoding: 'base64'): string };
+            };
+        }
+    ).Buffer;
+    if (node) return node.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('base64');
     let s = '';
     for (let i = 0; i < bytes.length; i += 16384)
         s += String.fromCharCode(...bytes.subarray(i, i + 16384));
@@ -17,11 +33,13 @@ function clockwise(indices: number[] | Uint32Array) {
     return base64(winding);
 }
 export function packedMesh(m: CompiledMesh) {
+    m = m.draw ?? m;
     return {
         vertices: base64(new Float32Array(m.positions)),
         normals: base64(new Float32Array(m.normals)),
         uv: base64(new Float32Array(m.uvs)),
         indices: clockwise(m.indices),
+        ...(m.tangents && { tangents: base64(m.tangents) }),
         ...(m.skin && { skin: { bones: base64(m.skin.bones), weights: base64(m.skin.weights) } }),
         ...(m.levels?.length && {
             levels: m.levels.map(({ threshold, indices }) => ({
@@ -43,7 +61,10 @@ export type PackedProject<Reuse extends null = never> = Pick<
         }
     >;
     meshes: Record<string, ReturnType<typeof packedMesh> | Reuse>;
-    textures: Record<string, { size: number; data: string } | Reuse>;
+    textures: Record<
+        string,
+        { size: number; data: string; normal?: string; orm?: string; height?: string } | Reuse
+    >;
 };
 
 // A small recipe may expand into thousands of repeated instances or tracks.
@@ -101,7 +122,15 @@ export function packProject(
         textures: Object.fromEntries(
             Object.entries(p.textures).map(([k, t]) => [
                 k,
-                t === acknowledged?.textures[k] ? null : { size: t.size, data: base64(t.data) },
+                t === acknowledged?.textures[k]
+                    ? null
+                    : {
+                          size: t.size,
+                          data: base64(t.data),
+                          ...(t.normal && { normal: base64(t.normal) }),
+                          ...(t.orm && { orm: base64(t.orm) }),
+                          ...(t.height && { height: base64(t.height) }),
+                      },
             ])
         ),
     };

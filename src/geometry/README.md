@@ -50,10 +50,66 @@ are positive unless a pole or zero bevel is explicitly allowed. Segment counts a
 | `mesh`     | Explicit indexed `positions` and `indices`. Optional `uvs` defaults to zero. Duplicate vertices for hard edges.                                                                                                                  |
 | `cage`     | Indexed quad control net with Catmull–Clark `levels`, optional `creases` and per-corner `cornerUVs`. See [control cages](#control-cages).                                                                                        |
 | `nurbs`    | Rectangular rational surface with weighted controls, clamped knots and analytic normals. See [NURBS patches](#nurbs-patches).                                                                                                    |
+| `implicit` | Smooth unions and cuts between rounded, tapered segments and rotated ellipsoids. See [implicit volumes](#implicit-volumes).                                                                                                      |
 
 Circular shapes default to 32 segments. Open tubes, lofts and lathes have flat end caps
 unless `capped` is false. Use `steps` to interpolate more rows per control interval on a loft
 or tube. Its default of one connects the indicated rows directly. Closed tubes have no caps.
+
+## Implicit volumes
+
+Join a limb and muscle into one closed surface. Each capsule sweeps a ball
+from `start` to `end`. Set `radius` to one value or a pair for a linear
+taper. One end may taper to zero. An ellipsoid uses half-axis lengths in
+`radii` and optional local `rotation` in YXZ order. Coordinates and blend
+widths use local mesh units.
+
+```js
+const arm = {
+    kind: 'implicit',
+    resolution: 48,
+    blend: 0.08,
+    parts: [
+        { kind: 'capsule', start: [0, -1, 0], end: [0, 0, 0], radius: [0.18, 0.24] },
+        { kind: 'capsule', start: [0, 0, 0], end: [0, 1, 0], radius: [0.24, 0.165] },
+        { kind: 'ellipsoid', center: [0.09, 0.39, 0], radii: [0.21, 0.4, 0.21] },
+    ],
+};
+const layout = implicitLayout(arm);
+const mesh = buildMesh(arm);
+```
+
+Supply 1 to 128 parts in order. The first must be a union. Subsequent
+parts add volume by default. Set `operation: 'subtract'` to hollow a shell,
+bore an opening or carve a recess, then add further parts as needed. A
+part's `blend` overrides the global width. Zero, the default, gives a hard
+join. A smooth join can also bridge a small gap. Use `inspectMesh` to
+check connected components, cavities and volume.
+
+`resolution` sets 8 to 192 cells along the longest unpadded extent of the
+positive parts, default 48. `implicitLayout` reports cell spacing in
+`step`, grid `origin` and sample `dimensions`, plus `samples` and clipped
+part `evaluations` before allocating the field. Aim for several cells
+across the thinnest feature. A very thin horn, gap or wall can disappear
+or disconnect at low resolution. Model near the origin to preserve
+precision. The ellipsoid field approximates distance near its surface.
+
+The grid has at most 2,097,152 samples and 16,777,216 part evaluations.
+The default triangle reservation depends on the projected grid areas and
+allows extra room for cavities. Set `maxTriangles` explicitly from 64 to
+131,072 to allocate more room for intricate parts or reserve less for a
+thin silhouette. Each triangle reserved allows at most 64 samples and
+512 part evaluations. The extractor counts actual crossings and triangles
+before creating vertices. Exceeding either reported limit, `maxVertices`
+or `maxTriangles`, fails without returning a partial mesh.
+
+Adjacent cells share intersection vertices. Normals follow the sampled
+field, with the local face fan at thin tips. The initial XY projection
+can overlap. Use `projectUV` or `packUV` with box projection to texture
+the other sides. For more even edge lengths before sculpting, use
+`remesh`. Both `remesh` and `packUV` need an input reservation of at most
+32,768 triangles. Recheck vertex IDs and painted weights after changing
+the volume or its sampling resolution.
 
 ## NURBS patches
 
@@ -272,6 +328,47 @@ Interior creases move with the cap. A perimeter crease continues on each new rin
 `sharp: true` creases all ring and connecting edges, keeping a hard profile through further
 subdivision. The default allows new edges to round.
 
+## Recovering an editable quad cage
+
+Use `inspectQuadPlan` before converting a triangulated scan or baked model.
+It reports the source `triangles`, accepted `pairs`, `unmatched` triangles,
+optional `firstUnmatched` triangle ID, `splitPairs` affected by neighboring cuts,
+and the resulting control `points`, `quads` and `creases`. The counts describe
+the proposed topology. Conversion checks the actual render and subdivision budgets.
+
+```ts
+import { buildMesh, inspectQuadPlan, quadCage } from '@fi3ld-org/modeling/geometry';
+
+const source = buildMesh({ kind: 'torus', radius: 1, tube: 0.3 });
+const plan = inspectQuadPlan(source);
+const cage = quadCage(source, { mode: 'auto', levels: 0, maxQuads: 4096 });
+```
+
+Welded source point IDs come first. New edge samples and interior controls append.
+At level zero, each uncut pair renders along the original triangle diagonal.
+Matching favors rectangular cells, preserves winding and avoids crossing UV cuts,
+opposite UV orientations, abrupt normal changes and creases. Existing hard
+normals and angles of at least `featureAngle` (default π/4) produce creases.
+`maxAngle` limits the bend within a pair (default π/6). Both angles are in
+radians from 0 through π. Shading normals are recomputed from the cage.
+
+- `auto` pairs adjacent triangles and converts each leftover triangle into
+  three quads. Midpoint cuts continue across neighboring cells to avoid
+  T-junctions. A planar strip with affine UVs needs only two quads per cut
+  pair. Warped strips keep the source diagonal using extra controls.
+- `pairs` requires complete matching. The search tries short rearrangements
+  after ranking the candidate edges. It can miss a global solution.
+  When it leaves triangles unmatched, the error names the first one.
+  Inspection in this mode shows the cost of the automatic fallback.
+- `split` turns every triangle into three quads, sharing edge midpoints.
+
+The input must be an oriented manifold of at most 32,768 triangles.
+`maxQuads` is a control budget from 1 through 65,536, default 65,536.
+`levels` runs from 0 through 4, default 0. Positive levels apply Catmull–Clark
+and change the surface. Keep the original mesh if you need to repeat the
+conversion or retain its modifier history. Reinspect face IDs and rebind
+any skin or morph data to the new topology.
+
 ## Modifiers
 
 The optional `modifiers` array is evaluated in order. All operations keep the input untouched.
@@ -284,6 +381,9 @@ uses the current local geometry. An optional axis defaults to Y.
   to their valence and interior edge samples use both opposite corners. Open contours use a
   cubic boundary rule. This rounds sharp corners, smooths split normals and keeps separate UV
   islands. Use `subdivide` when you need the exact original planes.
+- `remesh` aims for approximately equilateral triangles with a target edge `length` in local
+  units. It can refine stretched areas and simplify dense ones in the same pass.
+  See [remeshing a sculpt or scan](#remeshing-a-sculpt-or-scan).
 - `solidify` gives an open surface positive `thickness`. The two copies use opposite winding,
   joined by walls around every boundary. Each connected sheet must have an open edge. Set
   `offset` from −1 to +1. At −1 the original surface stays outside, at zero the thickness
@@ -293,6 +393,8 @@ uses the current local geometry. An optional axis defaults to Y.
   cap in local length units, leaving a flat rim. See the selection example below.
 - `sculpt` evaluates up to 64 brush stamps in `strokes` in order. Optional `symmetry` reflects
   the brush across the plane through the origin perpendicular to the selected axis.
+- `multires` retains fine sculpted detail while the underlying shape moves. Capture the
+  displacement once and switch between coarse and fine [sculpt layers](#sculpt-layers).
 - `taper` scales both transverse directions linearly from one at the lower end to `factor` at
   the upper end of the selected axis.
 - `twist` rotates each slice about the center of the bounds. Its total `angle` goes from
@@ -512,6 +614,127 @@ const relief = buildMesh({
 Sculpt, Loop, solidify, extrusion and indexed edits work on oriented triangular surfaces. They weld
 coincident positions at float32 precision for connectivity. Degenerate faces, branching edges
 or disconnected vertex fans cause an error. Rebuild from the original recipe to undo an edit.
+
+## Sculpt layers
+
+Use one `multires` modifier in a recipe. Its `levels` sets the highest resolution from
+1 through 4. Each level divides every triangle into four. The default `scheme: 'loop'`
+rounds the surface. Choose `'linear'` to keep straight edges and hard shading. Level 0
+is the input to the modifier. The optional `preview` selects which level to build, display
+and export. It defaults to `levels`. Higher levels remain in the recipe without being
+generated for that preview.
+
+```ts
+import {
+    appendSculptLayer,
+    buildMesh,
+    setSculptLevel,
+    setSculptStrength,
+    type Geometry,
+} from '@fi3ld-org/modeling/geometry';
+
+const sphere: Geometry = {
+    kind: 'sphere',
+    radius: 1,
+    segments: 16,
+    modifiers: [{ kind: 'multires', levels: 2 }],
+};
+const detailed = appendSculptLayer(sphere, {
+    level: 2,
+    symmetry: 'x',
+    strokes: [{ mode: 'inflate', amount: 0.04, center: [1, 0, 0], radius: 0.26 }],
+});
+const reshaped = appendSculptLayer(detailed, {
+    level: 0,
+    strokes: [{ mode: 'drag', center: [0.8, 0.4, 0.1], radius: 1.6, delta: [0.15, 0.22, 0.07] }],
+});
+const coarse = buildMesh(setSculptLevel(reshaped, 0));
+const final = buildMesh(setSculptStrength(reshaped, 0, 0.75));
+```
+
+`appendSculptLayer` accepts the same local `strokes` and optional `symmetry` as `sculpt`.
+Place brush centers on the requested level, after earlier modifiers and before later ones.
+Capture works even when previewing another level. Layers apply from low to high resolution
+and in capture order within each level. The two fine bumps above therefore follow the new
+shape. For each affected welded point the layer stores a local displacement relative to its
+normal and an incident edge. All render copies move together, including at a UV cut.
+Displacements keep their magnitude in object units when the underlying shape changes scale.
+
+`setSculptStrength(recipe, index, strength)` uses zero-based capture order across all levels.
+Strength ranges from −2 through 2, default 1. Zero mutes a layer and negative values reverse
+its displacement. `removeSculptLayer(recipe, index)` deletes it and compacts later indices.
+Each helper returns an independent recipe. Rebuild to check the selected level and the rest
+of the stack. A layer that inverts a face, merges points or loses its tangent frame fails.
+
+The layer binds to the ordered welded connectivity. Keep the point and face identities
+when editing underneath. Remesh, cut loops or change a cage's subdivision count before
+capturing detail. To change connectivity afterwards, remove the layers and recapture them.
+Switching previews changes output topology too. Revisit downstream selections, skin weights
+and morph targets before using another level.
+
+A recipe allows 16 layers, 8,192 changed points per layer and 16,384 across the stack.
+The mesh budget checks every declared level before generating the chosen preview.
+Each stored layer counts the estimated vertices and corners at its level toward the
+sculpt work budget. Use a smaller brush or a coarser level for large changes.
+
+## Remeshing a sculpt or scan
+
+After stretching a surface with a brush, small details can become harder to place on the
+long, narrow triangles. Use `remesh` to redistribute samples before the next brush stroke.
+For a scan, start with an oriented, indexed `mesh`. Close unwanted holes separately. Remeshing
+preserves the existing components and open contours and requires a manifold input.
+
+```ts
+const relief = buildMesh({
+    kind: 'plane',
+    size: [2, 2],
+    segments: 3,
+    modifiers: [
+        { kind: 'remesh', length: 0.1 },
+        {
+            kind: 'sculpt',
+            strokes: [{ mode: 'inflate', center: [0.15, 0, -0.25], radius: 0.5, amount: 0.3 }],
+        },
+        { kind: 'remesh', length: 0.11, maxSplits: 512 },
+        { kind: 'solidify', thickness: 0.03, offset: -1 },
+    ],
+});
+```
+
+Each round bisects edges longer than 4/3 of the target and considers edges at most 0.8 times
+the target for contraction. Local diagonal exchanges improve triangle shape and vertex valence.
+Relaxation moves samples tangentially and walks the original triangles to project back onto
+the surface, interpolating the UVs there. The walk stays on the same side of each protected edge.
+It cannot jump directly across a gap between disconnected sheets.
+
+- `length` ranges from 0.00001 through 10,000. For surface area A and a desired triangle
+  count N, try `Math.sqrt(4 * A / (Math.sqrt(3) * N))` as a starting length.
+- `iterations` allows 1 through 8 rounds, default 4. Each edge can split once per round.
+  More rounds help when a few large triangles span most of the model.
+- `smoothing` ranges from 0 through 1, default 0.5. Zero turns off tangential relaxation.
+  New samples can still be projected to the original surface.
+- `featureAngle` is the crease threshold between adjacent face normals, in radians from 0
+  through π, default π/4. Zero protects every input edge. Open boundaries, split render
+  edges and changes of UV orientation stay protected at every setting. Protected edges
+  can split, retaining their points, UV cuts and smoothing groups.
+- `maxSplits` counts welded edge bisections over all rounds, including boundary edges. It
+  ranges from 0 through 32,768 and defaults to 4,096. A cut at a seam counts once even
+  when it adds two render slots. Exceeding the budget raises an error. For a strict
+  zero allowance, ensure every input edge already fits the upper length threshold.
+
+The target is approximate. Pinned features and checks on winding, UV orientation and local
+surface deviation take priority. Fine features smaller than the target may disappear.
+Reinspect topology and pick again after remeshing. Point, edge and face IDs can all change.
+Apply indexed edits and paint weights to that revision. Pack a texture atlas last.
+
+The input and every intermediate mesh support up to 32,768 triangles. A stack reserves
+up to 262,144 triangle visits across remeshing rounds, using the estimated output triangle
+count times the iterations for each modifier. Each modifier also caps neighborhood work
+at 16,777,216 visits and reprojection at 4,194,304 source triangle visits. A very dense
+fan can exhaust these limits. Reduce iterations or simplify the input. The output checks
+manifold connectivity, boundary size, protected edges and Euler characteristic at render
+precision. Inspect small clearances separately. Local checks do not prove a global distance
+bound or rule out every self-intersection.
 
 ## Budgets and inspection
 

@@ -3,9 +3,12 @@ import { estimateAtlas, packUV } from './atlas.ts';
 import { deleteFaces, splitEdges, transformSelection } from './edit.ts';
 import { estimateEdit } from './editPlan.ts';
 import { bounds } from './math.ts';
-import { subdivide } from './refine.ts';
+import { multires } from './multires.ts';
+import { estimateMultires } from './multiresPlan.ts';
+import { estimateRefinement, subdivide } from './refine.ts';
+import { estimateRemesh, remesh } from './remesh.ts';
 import { estimateRegion, extrudeRegion } from './region.ts';
-import { brushWork, sculpt } from './sculpt.ts';
+import { brushWork, MAX_BRUSH_WORK, sculpt } from './sculpt.ts';
 import { solidify } from './shell.ts';
 import { normals, weldForShading } from './surface.ts';
 import { projectUV } from './uv.ts';
@@ -22,7 +25,7 @@ import {
     requireValue,
 } from './validation.ts';
 
-function axisIndex(axis: Axis): number {
+export function axisIndex(axis: Axis): number {
     requireValue(axis === 'x' || axis === 'y' || axis === 'z', 'Invalid modifier axis');
     return 'xyz'.indexOf(axis);
 }
@@ -72,10 +75,35 @@ export function estimateModifiers(
         recipe.kind === 'box' ? 6 : recipe.kind === 'torus' || recipe.kind === 'plane' ? 1 : 0;
     let renderEdges =
         topology?.renderEdges ?? (charts ? size.vertices + size.triangles - charts : undefined);
-    let work = 0;
+    let layered = false;
+    let work = 0,
+        remeshWork = 0;
     for (const [index, modifier] of modifiers.entries()) {
         requireValue(modifier && typeof modifier === 'object', 'Expected a modifier');
         switch (modifier.kind) {
+            case 'multires': {
+                requireValue(!layered, 'Only one multires modifier is allowed per mesh');
+                layered = true;
+                const plan = estimateMultires(size, renderEdges, modifier);
+                work += plan.work;
+                requireValue(work <= MAX_BRUSH_WORK, 'Sculpt work budget exceeded');
+                size = plan.size;
+                renderEdges = plan.renderEdges;
+                boundary *= 2 ** plan.preview;
+                break;
+            }
+            case 'remesh': {
+                const plan = estimateRemesh(size, boundary, modifier);
+                remeshWork += plan.work;
+                requireValue(
+                    remeshWork <= 262144,
+                    'Remesh work budget exceeded. Reduce iterations or maxSplits'
+                );
+                size = plan.size;
+                boundary = plan.boundary;
+                renderEdges = undefined;
+                break;
+            }
             case 'packUV':
                 requireValue(
                     index === modifiers.length - 1,
@@ -87,11 +115,7 @@ export function estimateModifiers(
                 fields(modifier, 'kind levels');
                 count(modifier.levels, 1, 4);
                 for (let i = 0; i < modifier.levels; i++) {
-                    // Each render edge adds one midpoint. If a custom topology is unknown,
-                    // allow every corner to need a new midpoint.
-                    const edges = renderEdges ?? 3 * size.triangles;
-                    renderEdges = 2 * edges + 3 * size.triangles;
-                    size = measure(size.vertices + edges, 4 * size.triangles);
+                    ({ size, renderEdges } = estimateRefinement(size, renderEdges));
                     boundary *= 2;
                 }
                 break;
@@ -114,7 +138,7 @@ export function estimateModifiers(
                 fields(modifier, 'kind strokes symmetry');
                 if (modifier.symmetry !== undefined) axisIndex(modifier.symmetry);
                 work += brushWork(modifier.strokes, size, modifier.symmetry !== undefined);
-                requireValue(work <= 8_388_608, 'Sculpt work budget exceeded');
+                requireValue(work <= MAX_BRUSH_WORK, 'Sculpt work budget exceeded');
                 break;
             case 'mirror':
                 fields(modifier, 'kind axis');
@@ -196,6 +220,11 @@ function displace(out: Surface, amplitude: number, frequency: number, seed = 0) 
 
 export function applyModifier(out: Surface, modifier: Modifier, recipe: Geometry): void {
     switch (modifier.kind) {
+        case 'multires':
+            multires(out, modifier);
+            return;
+        case 'remesh':
+            return remesh(out, modifier);
         case 'transformSelection':
             return transformSelection(out, modifier);
         case 'deleteFaces':

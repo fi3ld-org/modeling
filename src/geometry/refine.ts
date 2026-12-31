@@ -1,9 +1,9 @@
 import { cross, dot, edgeKey, offset } from './math.ts';
 import { vertex, weldForShading } from './surface.ts';
 import { previous, setPoints, topology, verifyTopology } from './topology.ts';
-import { requireValue } from './validation.ts';
+import { measure, requireValue } from './validation.ts';
 import type { Topology } from './topology.ts';
-import type { Point3 } from './types.ts';
+import type { MeshEstimate, Point3 } from './types.ts';
 import type { Surface } from './surface.ts';
 
 /** Use Loop's original valence-dependent even stencil and the cubic boundary mask. */
@@ -45,9 +45,18 @@ function renderedNormal(p: number[], indices: number[], i: number): Point3 {
     );
 }
 
+/** Each render edge gets one midpoint. Unknown charts may split every edge. */
+export function estimateRefinement(size: MeshEstimate, renderEdges?: number) {
+    const edges = renderEdges ?? 3 * size.triangles;
+    return {
+        size: measure(size.vertices + edges, 4 * size.triangles),
+        renderEdges: 2 * edges + 3 * size.triangles,
+    };
+}
+
 /** Split a render edge once per UV island. Loop samples all stencils before moving old vertices. */
-export function subdivide(out: Surface, loop: boolean) {
-    const t = loop ? topology(out) : undefined;
+export function subdivide(out: Surface, loop: boolean, source?: Topology) {
+    const t = loop ? (source ?? topology(out)) : undefined;
     const { indices, positions, uvs, seams } = out;
     const cache = new Map<number, number>();
     const shared = new Map<number, number>();
@@ -103,8 +112,11 @@ export function subdivide(out: Surface, loop: boolean) {
             t.ids,
             t.points.map((_, i) => even(t, i))
         );
-        const edges = (indices.length + t.boundary.length) / 2;
-        verifyTopology(out, t.points.length + edges, 2 * t.boundary.length);
         out.seams = weldForShading(out);
+    }
+    const previous = t ?? source;
+    if (previous) {
+        const edges = (indices.length + previous.boundary.length) / 2;
+        return verifyTopology(out, previous.points.length + edges, 2 * previous.boundary.length);
     }
 }

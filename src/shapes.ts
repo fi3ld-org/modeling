@@ -148,23 +148,21 @@ export function validateShapeTopology(
         (groups ??= new Map()).set(name, info);
         return info;
     }
-    for (const owners of [p.models, p.scenes]) {
-        for (const owner of Object.values(owners)) {
-            for (const { mesh, morph } of Object.values(owner.nodes)) {
-                if (morph === undefined) continue;
-                check(mesh && morph, 'morph base');
-                targetCount(morph.targets);
-                const source = meshes[mesh];
-                for (const target of morph.targets) {
-                    const dest = meshes[target];
-                    if (pairs?.get(source)?.has(dest)) continue;
-                    if (!previous?.get(source)?.has(dest))
-                        equivalent(group(mesh), group(target), mesh, target);
-                    pairs ??= new WeakMap();
-                    let known = pairs.get(source);
-                    if (!known) pairs.set(source, (known = new WeakSet()));
-                    known.add(dest);
-                }
+    for (const owner of [...Object.values(p.models), ...Object.values(p.scenes)]) {
+        for (const { mesh, morph } of Object.values(owner.nodes)) {
+            if (morph === undefined) continue;
+            check(mesh && morph, 'morph base');
+            targetCount(morph.targets);
+            const source = meshes[mesh];
+            for (const target of morph.targets) {
+                const dest = meshes[target];
+                if (pairs?.get(source)?.has(dest)) continue;
+                if (!previous?.get(source)?.has(dest))
+                    equivalent(group(mesh), group(target), mesh, target);
+                pairs ??= new WeakMap();
+                let known = pairs.get(source);
+                if (!known) pairs.set(source, (known = new WeakSet()));
+                known.add(dest);
             }
         }
     }

@@ -15,28 +15,40 @@ function linear(hex: string) {
     });
 }
 
-function materialData(m: Material, texture: number | undefined) {
+type Maps = { base?: number; orm?: number; normal?: number };
+function materialData(m: Material, texture: Maps) {
     const { opacity = 1, energy = 1, uvScale = 1 } = m;
+    const info = (index?: number) =>
+        index === undefined
+            ? undefined
+            : {
+                  index,
+                  ...(uvScale === 1
+                      ? {}
+                      : { extensions: { KHR_texture_transform: { scale: [uvScale, uvScale] } } }),
+              };
     const extensions: Record<string, object> = {};
     if (m.unlit) extensions.KHR_materials_unlit = {};
+    if (m.coat !== undefined)
+        extensions.KHR_materials_clearcoat = {
+            clearcoatFactor: m.coat,
+            clearcoatRoughnessFactor: m.coatRoughness ?? 0.16,
+        };
     if (!m.unlit && m.emission && energy > 1)
         extensions.KHR_materials_emissive_strength = { emissiveStrength: energy };
     return {
         pbrMetallicRoughness: {
             baseColorFactor: [...linear(m.color), opacity],
-            metallicFactor: m.metallic ?? 0,
-            roughnessFactor: m.roughness ?? 0.7,
-            baseColorTexture:
-                texture === undefined
-                    ? undefined
-                    : {
-                          index: texture,
-                          extensions:
-                              uvScale === 1
-                                  ? undefined
-                                  : { KHR_texture_transform: { scale: [uvScale, uvScale] } },
-                      },
+            metallicFactor: m.metallic ?? (texture.orm === undefined ? 0 : 1),
+            roughnessFactor: m.roughness ?? (texture.orm === undefined ? 0.7 : 1),
+            baseColorTexture: info(texture.base),
+            metallicRoughnessTexture: info(texture.orm),
         },
+        occlusionTexture: info(texture.orm),
+        normalTexture:
+            texture.normal === undefined
+                ? undefined
+                : { ...info(texture.normal), scale: m.normalScale ?? 1 },
         alphaMode: opacity < 1 ? 'BLEND' : undefined,
         doubleSided: m.water ? true : m.doubleSided,
         emissiveFactor:
@@ -67,6 +79,12 @@ type Node = {
  * oscillation and camera tracking stay in the editable project.
  */
 export function exportGlb(project: CompiledProject, scene: string = project.entry): Uint8Array {
+    project = {
+        ...project,
+        meshes: Object.fromEntries(
+            Object.entries(project.meshes).map(([id, m]) => [id, m.draw ?? m])
+        ),
+    };
     check(typeof scene === 'string' && Object.hasOwn(project.scenes, scene), 'export scene');
     const stage = project.scenes[scene],
         bin = new Binary();
@@ -77,7 +95,7 @@ export function exportGlb(project: CompiledProject, scene: string = project.entr
         lights: object[] = [];
     const used = new Set<string>();
     const materialIds = new Map<string, number>(),
-        textureIds = new Map<string, number>(),
+        textureIds = new Map<string, Maps>(),
         meshIds = new Map<string, number>();
     const buffers = new Map<string, { attributes: Record<string, number>; indices: number }>();
     const influences = new Map<string, ReturnType<typeof skinAttributes>>();
@@ -89,19 +107,26 @@ export function exportGlb(project: CompiledProject, scene: string = project.entr
         const found = materialIds.get(key);
         if (found !== undefined) return found;
         const m: Material = name ? project.materials[name] : { color: '#ffffff' };
-        let texture: number | undefined;
+        let texture: Maps | undefined;
         if (m.texture) {
             texture = textureIds.get(m.texture);
             if (texture === undefined) {
-                const bufferView = bin.add(png(project.textures[m.texture]));
-                const source =
-                    images.push({ name: m.texture, bufferView, mimeType: 'image/png' }) - 1;
-                texture = textures.push({ source }) - 1;
+                const pixels = project.textures[m.texture];
+                const save = (data: Uint8Array, name: string) => {
+                    const bufferView = bin.add(png({ size: pixels.size, data }));
+                    const source = images.push({ name, bufferView, mimeType: 'image/png' }) - 1;
+                    return textures.push({ source }) - 1;
+                };
+                texture = {
+                    base: save(pixels.data, m.texture),
+                    ...(pixels.orm && { orm: save(pixels.orm, m.texture + ' ORM') }),
+                    ...(pixels.normal && { normal: save(pixels.normal, m.texture + ' Normal') }),
+                };
                 textureIds.set(m.texture, texture);
             }
             if (m.uvScale !== undefined && m.uvScale !== 1) used.add('KHR_texture_transform');
         }
-        const data = materialData(m, texture);
+        const data = materialData(m, texture ?? {});
         for (const extension of Object.keys(data.extensions ?? {})) used.add(extension);
         const id = materials.push({ name, ...data }) - 1;
         materialIds.set(key, id);
@@ -122,6 +147,7 @@ export function exportGlb(project: CompiledProject, scene: string = project.entr
                     POSITION: bin.accessor(m.positions, 'VEC3', VERTEX, { min, max }),
                     NORMAL: bin.accessor(m.normals, 'VEC3', VERTEX),
                     TEXCOORD_0: bin.accessor(m.uvs, 'VEC2', VERTEX),
+                    ...(m.tangents && { TANGENT: bin.accessor(m.tangents, 'VEC4', VERTEX) }),
                 },
                 indices: bin.accessor(m.indices, 'SCALAR', INDEX),
             };

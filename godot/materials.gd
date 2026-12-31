@@ -60,11 +60,18 @@ void fragment() {
 }
 """
 
-static func make_texture(data: Dictionary) -> ImageTexture:
-    var pixels := Marshalls.base64_to_raw(data.data)
-    var image := Image.create_from_data(int(data.size),int(data.size),false,Image.FORMAT_RGB8,pixels)
-    image.generate_mipmaps()
+static func texture_map(data:Dictionary,key:String)->ImageTexture:
+    var pixels := Marshalls.base64_to_raw(data[key])
+    var format:=Image.FORMAT_R8 if key=="height" else Image.FORMAT_RGB8
+    var image := Image.create_from_data(int(data.size),int(data.size),false,format,pixels)
+    image.generate_mipmaps(key=="normal")
     return ImageTexture.create_from_image(image)
+
+static func make_texture(data:Dictionary)->ImageTexture:
+    var base:=texture_map(data,"data")
+    for key in ["normal","orm","height"]:
+        if data.has(key):base.set_meta(key,texture_map(data,key))
+    return base
 
 static func build(m:Dictionary,maps:Dictionary) -> Material:
     if m.has("water"):
@@ -80,11 +87,34 @@ static func build(m:Dictionary,maps:Dictionary) -> Material:
         return water
     var mat:=StandardMaterial3D.new()
     mat.albedo_color=Color(m.color,float(m.get("opacity",1)))
+    var mapped:=false
     if m.has("texture"):
         mat.albedo_texture=maps[m.texture]
         mat.uv1_scale=Vector3.ONE*float(m.get("uvScale",1))
-    mat.roughness=m.get("roughness",0.7)
-    mat.metallic=m.get("metallic",0.0)
+        if mat.albedo_texture.has_meta("orm"):
+            var orm:Texture2D=mat.albedo_texture.get_meta("orm")
+            mapped=true
+            mat.ao_enabled=true
+            mat.ao_texture=orm
+            mat.ao_texture_channel=BaseMaterial3D.TEXTURE_CHANNEL_RED
+            mat.roughness_texture=orm
+            mat.roughness_texture_channel=BaseMaterial3D.TEXTURE_CHANNEL_GREEN
+            mat.metallic_texture=orm
+            mat.metallic_texture_channel=BaseMaterial3D.TEXTURE_CHANNEL_BLUE
+        if mat.albedo_texture.has_meta("normal"):
+            mat.normal_enabled=true
+            mat.normal_texture=mat.albedo_texture.get_meta("normal")
+            mat.normal_scale=float(m.get("normalScale",1))
+        if mat.albedo_texture.has_meta("height") and float(m.get("heightScale",0))>0:
+            mat.heightmap_enabled=true
+            mat.heightmap_texture=mat.albedo_texture.get_meta("height")
+            mat.heightmap_scale=float(m.heightScale)
+    mat.roughness=m.get("roughness",1.0 if mapped else 0.7)
+    mat.metallic=m.get("metallic",1.0 if mapped else 0.0)
+    if m.has("coat"):
+        mat.clearcoat_enabled=true
+        mat.clearcoat=float(m.coat)
+        mat.clearcoat_roughness=float(m.get("coatRoughness",0.16))
     if m.has("emission"):
         mat.emission_enabled=true
         mat.emission=Color(m.emission)
@@ -105,6 +135,63 @@ static func height_at(settings:Dictionary,point:Vector3,time:float)->float:
     height+=0.06*cos(p.dot(Vector2(3.1,1.86))+1.78*t)
     return float(settings.amplitude)*height
 
+# Window emitters are evaluated on the radiance cubemap. Their rectangular
+# footprints affect rough and polished surfaces without obscuring the horizon.
+const STUDIO = """
+shader_type sky;
+uniform vec3 zenith : source_color;
+uniform vec3 horizon : source_color;
+uniform vec3 floor_color : source_color;
+uniform int count;
+uniform vec3 directions[6];
+uniform vec3 widths[6];
+uniform vec3 heights[6];
+uniform vec3 energy[6];
+void sky() {
+    vec3 n=EYEDIR;
+    COLOR=mix(horizon,n.y>0.0?zenith:floor_color,pow(abs(n.y),0.52));
+    if (AT_CUBEMAP_PASS) {
+        for (int i=0;i<6;i++) {
+            if (i>=count) break;
+            float z=dot(directions[i],n);
+            vec2 box=abs(vec2(dot(widths[i],n),dot(heights[i],n)));
+            float inside=1.0-smoothstep(max(0.0,z*0.86),max(0.0,z)+0.001,max(box.x,box.y));
+            if (z>0.0) COLOR+=energy[i]*inside;
+        }
+    }
+}
+"""
+
+static func studio(e:Dictionary,sky:ProceduralSkyMaterial) -> ShaderMaterial:
+    var mat:=ShaderMaterial.new()
+    mat.shader=Shader.new()
+    mat.shader.code=STUDIO
+    mat.set_shader_parameter("zenith",sky.sky_top_color)
+    mat.set_shader_parameter("horizon",sky.sky_horizon_color)
+    mat.set_shader_parameter("floor_color",sky.ground_bottom_color)
+    var directions:=PackedVector3Array()
+    var widths:=PackedVector3Array()
+    var heights:=PackedVector3Array()
+    var energy:=PackedVector3Array()
+    var boxes:Array=e.softboxes
+    for light in boxes:
+        var d:=Vector3(light.direction[0],light.direction[1],light.direction[2]).normalized()
+        var ref:=Vector3.RIGHT if absf(d.y)>0.99 else Vector3.UP
+        var x:=ref.cross(d).normalized().rotated(d,deg_to_rad(light.get("roll",0.0)))
+        var c:=Color(light.color).srgb_to_linear()
+        directions.append(d)
+        widths.append(x/tan(deg_to_rad(light.size[0])*0.5))
+        heights.append(d.cross(x)/tan(deg_to_rad(light.size[1])*0.5))
+        energy.append(Vector3(c.r,c.g,c.b)*float(light.energy))
+    for values in [directions,widths,heights,energy]:
+        values.resize(6)
+    mat.set_shader_parameter("count",boxes.size())
+    mat.set_shader_parameter("directions",directions)
+    mat.set_shader_parameter("widths",widths)
+    mat.set_shader_parameter("heights",heights)
+    mat.set_shader_parameter("energy",energy)
+    return mat
+
 static func light_scene(root:Node3D,e:Dictionary,water:Array) -> void:
     var sun:=DirectionalLight3D.new()
     root.add_child(sun)
@@ -114,9 +201,10 @@ static func light_scene(root:Node3D,e:Dictionary,water:Array) -> void:
     sun.light_energy=0.27*float(e.get("energy",1.5))
     sun.light_color=Color(e.get("sun","#ffe7c0"))
     sun.shadow_enabled=e.get("shadows",true)
-    sun.directional_shadow_max_distance=110
-    sun.shadow_bias=0.035
-    sun.shadow_normal_bias=1.0
+    sun.directional_shadow_max_distance=e.get("shadowDistance",110)
+    sun.shadow_bias=e.get("shadowBias",0.035)
+    sun.shadow_normal_bias=e.get("shadowNormalBias",1.0)
+    sun.shadow_opacity=e.get("shadowOpacity",1.0)
     var env:=Environment.new()
     var horizon:=Color(e.get("horizon","#c8dde0"))
     var sky:=ProceduralSkyMaterial.new()
@@ -129,17 +217,18 @@ static func light_scene(root:Node3D,e:Dictionary,water:Array) -> void:
     sky.sun_curve=0.12
     env.background_mode=Environment.BG_SKY
     env.sky=Sky.new()
-    env.sky.radiance_size=Sky.RADIANCE_SIZE_64
-    env.sky.sky_material=sky
-    env.ambient_light_source=Environment.AMBIENT_SOURCE_COLOR
+    env.sky.radiance_size=Sky.RADIANCE_SIZE_128 if e.has("softboxes") else Sky.RADIANCE_SIZE_64
+    env.sky.sky_material=studio(e,sky) if e.has("softboxes") else sky
+    env.ambient_light_source=Environment.AMBIENT_SOURCE_SKY if e.get("skyFill",0.0)>0.0 else Environment.AMBIENT_SOURCE_COLOR
+    env.ambient_light_sky_contribution=e.get("skyFill",0.0)
     env.ambient_light_color=Color(e.get("ambient","#dbeafe"))
     env.ambient_light_energy=0.57*float(e.get("fill",0.57))
     env.fog_enabled=e.get("fog",0.0)>0.0
     env.fog_density=e.get("fog",0.0)
     env.fog_light_color=horizon
     env.fog_sky_affect=0
-    env.tonemap_mode=Environment.TONE_MAPPER_FILMIC
-    env.tonemap_exposure=0.9
+    env.tonemap_mode={"linear":Environment.TONE_MAPPER_LINEAR,"aces":Environment.TONE_MAPPER_ACES,"filmic":Environment.TONE_MAPPER_FILMIC,"reinhard":Environment.TONE_MAPPER_REINHARDT,"agx":Environment.TONE_MAPPER_AGX}[e.get("tone","filmic")]
+    env.tonemap_exposure=e.get("exposure",0.9)
     var world:=WorldEnvironment.new()
     world.environment=env
     root.add_child(world)

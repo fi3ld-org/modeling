@@ -1,4 +1,5 @@
 import { planCage } from './cage.ts';
+import { planImplicit } from './implicit.ts';
 import { planNurbs } from './nurbs.ts';
 import { border, extrude } from './extrude.ts';
 import { box, plane, sphere, torus } from './primitives.ts';
@@ -62,6 +63,32 @@ function checkPath(path: Point3[], closed: boolean): number {
     return spans;
 }
 
+function meshSeams(positions: number[], indices: number[], pairs: [number, number][]) {
+    const n = positions.length / 3;
+    list(pairs, 0, n - 1);
+    const seams = new Map<number, number>();
+    for (const pair of pairs) {
+        list(pair, 2, 2);
+        const [slot, first] = pair;
+        count(slot, 1, n - 1);
+        count(first, 0, slot - 1);
+        requireValue(!seams.has(slot), 'Duplicate smooth seam slot');
+        for (let k = 0; k < 3; k++)
+            requireValue(
+                positions[slot * 3 + k] === positions[first * 3 + k],
+                'Smooth seams must share the same position'
+            );
+        seams.set(slot, first);
+    }
+    for (const first of seams.values())
+        requireValue(!seams.has(first), 'Smooth seams must point directly to the first slot');
+    // Sharing a normal must not hide an otherwise unused render vertex.
+    const used = new Uint8Array(n);
+    for (const i of indices) used[i] = 1;
+    requireValue(!used.includes(0), 'Unused vertex in smooth mesh');
+    return seams;
+}
+
 /** Validate counts and inputs before generation. Capture the same defaults in the builder. */
 export function planShape(recipe: Geometry): Plan {
     requireValue(recipe && typeof recipe === 'object', 'Expected a geometry recipe');
@@ -69,6 +96,8 @@ export function planShape(recipe: Geometry): Plan {
         fields(recipe, 'kind modifiers ' + names);
     }
     switch (recipe.kind) {
+        case 'implicit':
+            return planImplicit(recipe);
         case 'nurbs':
             return planNurbs(recipe);
         case 'cage':
@@ -199,17 +228,20 @@ export function planShape(recipe: Geometry): Plan {
             return { estimate: measure(6 * n, 4 * n - 4), create: () => extrude(points, depth) };
         }
         case 'mesh': {
-            shape('positions indices uvs');
-            const { positions, indices, uvs } = recipe;
+            shape('positions indices uvs smoothSeams');
+            const { positions, indices, uvs, smoothSeams } = recipe;
             const n = checkPositions(positions);
             if (uvs !== undefined) checkUvs(uvs, n);
+            const triangles = checkIndices(indices, n);
+            const seams =
+                smoothSeams === undefined ? undefined : meshSeams(positions, indices, smoothSeams);
             return {
-                estimate: measure(n, checkIndices(indices, n)),
+                estimate: measure(n, triangles),
                 create: () => ({
                     positions: positions.slice(),
                     indices: indices.slice(),
                     uvs: uvs ? uvs.slice() : Array(2 * n).fill(0),
-                    seams: new Map(),
+                    seams: new Map(seams),
                 }),
             };
         }

@@ -116,15 +116,45 @@ export type Brush = {
     | { mode: 'flatten'; normal: Point3; strength?: number }
 );
 
+/** A stored displacement uses an incident edge and the welded normal as its frame. */
+export type SculptLayer = {
+    level: number;
+    strength?: number;
+    topology: string;
+    offsets: [vertex: number, along: number, x: number, y: number, z: number][];
+};
+export type SculptLayerInput = {
+    level: number;
+    strokes: Brush[];
+    symmetry?: Axis;
+    strength?: number;
+};
+export type MultiresModifier = {
+    kind: 'multires';
+    levels: number;
+    preview?: number;
+    scheme?: 'linear' | 'loop';
+    layers?: SculptLayer[];
+};
+
 /** Angles are in radians. Modifiers apply in order to the previous result. */
 export type Modifier =
     | TopologyModifier
+    | MultiresModifier
     | { kind: 'twist'; angle: number; axis?: Axis }
     | { kind: 'taper'; factor: number; axis?: Axis }
     | { kind: 'bend'; angle: number; axis?: Axis; towards?: Axis }
     | { kind: 'mirror'; axis: Axis }
     | { kind: 'subdivide'; levels: number }
     | { kind: 'loop'; levels: number }
+    | {
+          kind: 'remesh';
+          length: number;
+          iterations?: number;
+          smoothing?: number;
+          featureAngle?: number;
+          maxSplits?: number;
+      }
     | { kind: 'sculpt'; strokes: Brush[]; symmetry?: Axis }
     | { kind: 'solidify'; thickness: number; offset?: number }
     | { kind: 'extrudeRegion'; triangle: number; distance: number; inset?: number }
@@ -167,7 +197,26 @@ export type Nurbs = {
     modifiers?: Modifier[];
 };
 
+/** A sequential smooth union or subtraction, in the mesh's local coordinates. */
+export type ImplicitPart = {
+    operation?: 'union' | 'subtract';
+    blend?: number;
+} & (
+    | { kind: 'capsule'; start: Point3; end: Point3; radius: number | [number, number] }
+    | { kind: 'ellipsoid'; center: Point3; radii: Point3; rotation?: Point3 }
+);
+
+export type ImplicitShape = {
+    kind: 'implicit';
+    parts: ImplicitPart[];
+    resolution?: number;
+    blend?: number;
+    maxTriangles?: number;
+    modifiers?: Modifier[];
+};
+
 type Shape =
+    | ImplicitShape
     | Nurbs
     | Cage
     | { kind: 'box'; size: Point3; bevel?: number; segments?: number }
@@ -187,7 +236,14 @@ type Shape =
           capped?: boolean;
           closed?: boolean;
       }
-    | { kind: 'mesh'; positions: number[]; indices: number[]; uvs?: number[] };
+    | {
+          kind: 'mesh';
+          positions: number[];
+          indices: number[];
+          uvs?: number[];
+          /** UV copies sharing a normal with an earlier slot at exactly the same position. */
+          smoothSeams?: [slot: number, first: number][];
+      };
 
 export type Geometry = Shape & { modifiers?: Modifier[] };
 

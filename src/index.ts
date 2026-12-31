@@ -1,6 +1,26 @@
 export * from './geometry/index.ts';
 export * from './types.ts';
+export * from './fabric.ts';
+export * from './fields/index.ts';
+export { inspectGenerator, type Generator } from './generators.ts';
+export { bakeSurf, validateSurf, type Surf } from './surf/index.ts';
+export * from './pbr/index.ts';
+export {
+    encodeRaster,
+    decodeRaster,
+    validateRaster,
+    type Raster,
+    type RasterMaps,
+    type RasterOptions,
+} from './pbr/raster/index.ts';
+export * from './particles/index.ts';
 export * from './project.ts';
+export * from './projectSurface.ts';
+export * from './contact.ts';
+export * from './pbr/photo/index.ts';
+export * from './pbr/bake/index.ts';
+export { SurfaceIndex, type SurfaceHit as ClosestSurfaceHit } from './geometry/proximity.ts';
+export * from './geometry/conform.ts';
 export * from './validate.ts';
 export * from './compile.ts';
 export * from './pack.ts';

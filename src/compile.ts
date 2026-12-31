@@ -1,13 +1,15 @@
 import { check } from './checks.ts';
-import { readProject } from './project.ts';
+import { readExpandedProject } from './project.ts';
 import { buildMesh, type Mesh } from './geometry/index.ts';
 import { booleanMesh, type SolidEngine } from './solid.ts';
 import { randomSource, texturePixels } from './texture.ts';
 import type { Clip, Model, Part, Project, Repeat, Scene, Track, Transform, Vec3 } from './types.ts';
-import { MAX_EXTRA_TRIANGLES, MAX_SHAPE_VERTICES, validateProject } from './validate.ts';
+import { MAX_EXTRA_TRIANGLES, MAX_SHAPE_VERTICES, checkedProject } from './validate.ts';
 import { generateLevels, type MeshLevel, type SkippedLevel } from './levels.ts';
 import { bindSkin, type SkinWeights } from './skin.ts';
 import { validateShapeTopology, type ShapePairs } from './shapes.ts';
+import { MAX_FABRIC_VERTICES } from './fabric.ts';
+import { attachTangents, type TangentCache } from './tangents.ts';
 
 export type Channel = Track & Pick<Clip, 'duration' | 'loop'>;
 export type BuiltPart = Part & { id: string; phaseIndex?: number };
@@ -16,6 +18,9 @@ export type CompiledMesh = Mesh & {
     levels?: MeshLevel[];
     skippedLevels?: SkippedLevel[];
     skin?: SkinWeights;
+    /** GPU-only duplicate seam vertices. All authoring keeps the original mesh. */
+    draw?: CompiledMesh & { tangents: Float32Array };
+    tangents?: Float32Array;
 };
 export type CompiledProject = {
     meshes: Record<string, CompiledMesh>;
@@ -57,11 +62,11 @@ function copies(n: Part, r: Repeat): Transform[] {
     });
 }
 
-function stage(p: Project, s: Scene, meshes: Record<string, Mesh>): Stage {
-    const { camera, game, cues, environment } = s;
+function layout(p: Project, s: Scene, meshes: Record<string, Mesh>) {
     const nodes: BuiltPart[] = [];
     const channels: Channel[] = [];
     let faces = 0,
+        particles = 0,
         jointCount = 0,
         skinVertices = 0,
         shapeVertices = 0,
@@ -81,6 +86,10 @@ function stage(p: Project, s: Scene, meshes: Record<string, Mesh>): Stage {
             for (const [i, t] of instances.entries()) {
                 const id = prefix + key + (repeat ? '@' + i : '');
                 if (n.mesh) faces += meshes[n.mesh].indices.length / 3;
+                if (n.fabric && n.mesh) {
+                    particles += meshes[n.mesh].positions.length / 3;
+                    check(particles <= MAX_FABRIC_VERTICES, 'expanded fabric budget');
+                }
                 if (n.mesh && n.morph) {
                     shapeVertices += (meshes[n.mesh].positions.length / 3) * n.morph.targets.length;
                     check(shapeVertices <= MAX_SHAPE_VERTICES, 'expanded shape budget');
@@ -128,14 +137,7 @@ function stage(p: Project, s: Scene, meshes: Record<string, Mesh>): Stage {
         }
     }
     instantiate(s, '', 0, 0);
-    return {
-        camera,
-        ...(game && { game }),
-        ...(cues && { cues }),
-        ...(environment && { environment }),
-        nodes,
-        channels,
-    };
+    return { nodes, channels };
 }
 
 export type CompileOptions = { loadSolids?: SolidEngine; signal?: AbortSignal };
@@ -147,12 +149,17 @@ export class ProjectCompiler {
     private meshes = new Map<string, GeometryResource>();
     private textures = new Map<string, Resource<ReturnType<typeof texturePixels>>>();
     private shapePairs?: ShapePairs;
+    private tangentCache?: TangentCache;
+    private layoutInputs?: string;
+    private layouts = new Map<string, Resource<ReturnType<typeof layout>>>();
     async compile(input: Project | string, options: CompileOptions = {}): Promise<CompiledProject> {
         options.signal?.throwIfAborted();
         // Parsed file data already belongs to this job. Live objects need a
         // private snapshot before the first async geometry operation.
-        if (typeof input !== 'string') validateProject(input);
-        const p = typeof input === 'string' ? readProject(input) : structuredClone(input);
+        const p =
+            typeof input === 'string'
+                ? readExpandedProject(input)
+                : structuredClone(checkedProject(input));
         const meshes: CompiledProject['meshes'] = {},
             textures: CompiledProject['textures'] = {},
             scenes: CompiledProject['scenes'] = {};
@@ -213,13 +220,36 @@ export class ProjectCompiler {
             textures[name] = value;
             maps.set(name, { key, value });
         }
+        // All local inputs are validated above. Expansion reads the models,
+        // animation tracks and mesh counts, but never a material or a camera.
+        // Hold one generation, and never cache a failed or aborted compilation.
+        const shared = JSON.stringify([
+            p.models,
+            p.clips,
+            Object.entries(meshes).map(([id, mesh]) => [
+                id,
+                mesh.positions.length,
+                mesh.indices.length,
+            ]),
+        ]);
+        const layouts = new Map<string, Resource<ReturnType<typeof layout>>>();
         let count = 0;
         for (const [name, s] of Object.entries(p.scenes)) {
-            const built = stage(p, s, meshes);
+            const { nodes, clips, ...settings } = s;
+            const key = JSON.stringify([nodes, clips]);
+            const old = this.layoutInputs === shared ? this.layouts.get(name) : undefined;
+            const value = old?.key === key ? old.value : layout(p, s, meshes);
+            layouts.set(name, { key, value });
+            const built = { ...settings, ...value };
             count += built.nodes.length;
             check(count <= 32768, 'expanded project');
             scenes[name] = built;
         }
+        const tangents = await attachTangents(p, meshes, this.tangentCache, options.signal);
+        options.signal?.throwIfAborted();
+        this.tangentCache = tangents;
+        this.layoutInputs = shared;
+        this.layouts = layouts;
         this.meshes = next;
         this.textures = maps;
         this.shapePairs = shapePairs;

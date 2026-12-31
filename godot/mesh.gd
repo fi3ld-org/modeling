@@ -18,6 +18,9 @@ static func build(data:Dictionary,arrays:Array=[]) -> ArrayMesh:
     arrays.resize(Mesh.ARRAY_MAX)
     arrays[Mesh.ARRAY_VERTEX]=vectors(data.vertices)
     arrays[Mesh.ARRAY_NORMAL]=vectors(data.normals)
+    if data.has("tangents"):
+        arrays[Mesh.ARRAY_TANGENT]=Marshalls.base64_to_raw(data.tangents).to_float32_array()
+        mesh.set_meta("mapped",true)
     arrays[Mesh.ARRAY_INDEX]=Marshalls.base64_to_raw(data.indices).to_int32_array()
     var raw:=Marshalls.base64_to_raw(data.uv).to_float32_array()
     var uvs:=PackedVector2Array()
@@ -125,11 +128,19 @@ class Batch:
             var arrays:=source.surface_get_arrays(0)
             var positions:PackedVector3Array=arrays[Mesh.ARRAY_VERTEX]
             var normals:PackedVector3Array=arrays[Mesh.ARRAY_NORMAL]
+            var tangents=arrays[Mesh.ARRAY_TANGENT]
             for i in count:
                 positions[i]*=size
                 normals[i]=(normals[i]/size).normalized()
+                if tangents!=null:
+                    var slot:=4*i
+                    var t:=(Vector3(tangents[slot],tangents[slot+1],tangents[slot+2])*size).normalized()
+                    tangents[slot]=t.x
+                    tangents[slot+1]=t.y
+                    tangents[slot+2]=t.z
             arrays[Mesh.ARRAY_VERTEX]=positions
             arrays[Mesh.ARRAY_NORMAL]=normals
+            arrays[Mesh.ARRAY_TANGENT]=tangents
             var shape:=ArrayMesh.new()
             var reduced:={}
             # Dimensions are normalized to the largest axis. Its scale lives
@@ -160,7 +171,7 @@ static func retained_nodes(stage:Dictionary,animated:Dictionary)->Dictionary:
     for key in animated: keep[key] = true
     if stage.camera.has("follow"): keep[stage.camera.follow] = true
     for n in stage.nodes:
-        if n.has("morph"):keep[n.id]=true
+        if n.has("morph") or n.has("fabric"):keep[n.id]=true
         if n.has("joints"):
             keep[n.id]=true
             for key in n.joints:keep[key]=true

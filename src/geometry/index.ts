@@ -11,15 +11,20 @@ export type {
     Nurbs,
     CageTopologyEdit,
     Geometry,
+    ImplicitPart,
+    ImplicitShape,
     Mesh,
     MeshEstimate,
     MeshHit,
     MeshReport,
     MeshSelection,
     Modifier,
+    MultiresModifier,
     Point2,
     Point3,
     Section,
+    SculptLayer,
+    SculptLayerInput,
     TopologyItem,
     TopologyKind,
     TopologyModifier,
@@ -29,8 +34,17 @@ export type {
 } from './types.ts';
 export { MAX_TRIANGLES, MAX_VERTICES } from './validation.ts';
 export { applyCageTopologyEdit } from './cageEdit.ts';
+export { quadCage } from './quadCage.ts';
+export { inspectQuadPlan, type QuadOptions } from './quadPlan.ts';
 export { nurbsLayout, sampleNurbs } from './nurbs.ts';
+export { implicitLayout, type ImplicitLayout } from './implicit.ts';
 export { applyCageTransform, type CageTransformEdit } from './cageTransform.ts';
+export {
+    appendSculptLayer,
+    setSculptLevel,
+    setSculptStrength,
+    removeSculptLayer,
+} from './multiresEdit.ts';
 export { inspectMesh } from './inspect.ts';
 export { pickMesh } from './pick.ts';
 export { inspectTopology, prepareTopology } from './query.ts';
@@ -56,7 +70,14 @@ export function estimateMesh(recipe: Geometry): MeshEstimate {
 export function buildMesh(recipe: Geometry): Mesh {
     const { create, modifiers } = plan(recipe);
     const out = create();
-    if (modifiers.some((m) => m.kind !== 'projectUV' && m.kind !== 'packUV')) delete out.analytic;
+    if (
+        modifiers.some((m) => {
+            if (m.kind === 'multires' && m.preview === 0)
+                return m.layers?.some((layer) => layer.level === 0 && layer.strength !== 0);
+            return m.kind !== 'projectUV' && m.kind !== 'packUV';
+        })
+    )
+        delete out.analytic;
     for (const modifier of modifiers) applyModifier(out, modifier, recipe);
     return finish(out);
 }

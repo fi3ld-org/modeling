@@ -192,6 +192,67 @@ control weights. Use the same grid on several shapes to animate a flexible
 sheet. The player and GLB use the resulting triangles. Keep the original file
 to edit the control surface.
 
+## Transfer and measure surfaces
+
+Use the same rest coordinate system for the donor and recipient meshes.
+Transforming a scene node only moves that instance in the scene. The
+`SurfaceIndex` snapshot supports closest points, normalized rays, early-out
+occlusion and minimum surface distance. `inspectSurface` returns the closest
+triangles, positions, normals and barycentric coordinates. Missing hits are
+null. Neither the sign of a local normal dot product nor an unsigned gap
+classifies the interior of a closed solid.
+
+```js
+import { emptyProject, editProject, applyProjectEdits, compileProject, inspectSurface } from './dist/index.js';
+
+const project = emptyProject();
+project.meshes.coarse = { kind: 'plane', size: [2, 2] };
+project.meshes.master = {
+    kind: 'plane', size: [2, 2], segments: 32,
+    modifiers: [{ kind: 'multires', levels: 1, scheme: 'linear' }]
+};
+const sculpt = editProject(project, [
+    { op: 'sculptLayer', id: 'master', value: { level: 1, strokes: [
+        { mode: 'inflate', center: [0, 0, 0], radius: 0.6, amount: 0.09 }
+    ] } }
+]);
+const { project: painted, generated } = await applyProjectEdits(sculpt, [
+    { op: 'bakeSurface', id: 'raised', from: 'master', to: 'coarse',
+      options: { size: 128, maxDistance: 0.2, color: '#b89576', ao: { samples: 4, radius: 0.2 } } },
+    { op: 'put', collection: 'materials', id: 'stone',
+      value: { color: '#ffffff', texture: 'raised', roughness: 0.72 } },
+    { op: 'node', scene: 'main', id: 'tile', value: { mesh: 'coarse', material: 'stone' } }
+]);
+console.log(generated.diagnostics.coverage);
+const { meshes } = await compileProject(painted);
+console.log(inspectSurface(meshes, 'master', { points: [[0, 0.5, 0]], other: 'coarse' }));
+```
+
+`editProject` remains synchronous for ordinary edits. `applyProjectEdits`
+accepts the same steps or a surface operation followed by ordinary edits.
+The operation uses the input snapshot. Its destination must be new. A bad
+reference or an empty bake aborts the batch. The output is ordinary editable
+data. Keep the donor to repeat a bake. Once satisfied, remove unused
+resources if their original detail is no longer needed.
+
+- `conform` fits selected welded vertices of `from` to `to` with a signed
+  normal gap. Use `options.mode:"push"` to move points below that gap,
+  `pinned` for fixed vertices and `maxDistance` to ignore remote surfaces.
+  Coincident slots with smooth normals can stay smooth across UV seams.
+  The report is vertex based. Measure face clearance separately and check
+  tight folds, posed pieces and possible self-intersection.
+- `bakeSurface` projects a detailed source onto an unwrapped target. Inspect
+  overlap, coverage, flipped samples and misses. Optional `base` reuses a
+  same-sized color and ORM tile with its credit. The resulting tangent
+  normal texture can disguise detail but leaves the silhouette unchanged.
+  Choose 64, 128 or 256 pixels. The combined projection and ambient
+  occlusion budget is 262,144 rays. Reduce sample count or size if needed.
+- `photoMaps` estimates local relief and occlusion from an existing texture.
+  Use `options.seam:0` to keep original colors, adjust `direction` between
+  `light` and `dark` and set `roughness` and `metallic` for a known material.
+  Lighting, reflectivity and actual depth are ambiguous in a single photo.
+  Prefer measured maps when available.
+
 ## Paint a texture
 
 Set a material's `texture` to the name of a procedural map. A map with two
@@ -328,7 +389,61 @@ and its scene or model after removing its weight channels in the same batch.
 Matching indices cannot guarantee a good transition between poses. Check
 intermediate silhouettes and folds from more than one angle.
 
+## Repeated models, water and cloth
+
+Use an editable generator for layouts that would otherwise need hundreds of
+very similar nodes. This example leaves a passage through a grid and varies
+the thickness and orientation of the posts.
+
+```js
+import { emptyProject, editProject, inspectGenerator } from './dist/index.js';
+
+const project = editProject(emptyProject(), [
+    { op: 'put', collection: 'meshes', id: 'post',
+      value: { kind: 'box', size: [0.12, 1, 0.12] } },
+    { op: 'put', collection: 'materials', id: 'oak', value: { color: '#79482c' } },
+    { op: 'generate', id: 'wharf', value: {
+        kind: 'field', seed: 94,
+        source: { kind: 'grid', count: [7, 9], spacing: [1, 1] },
+        prototypes: [{ mesh: 'post', material: 'oak' }],
+        select: [{ kind: 'tile', rows: ['###.###'] }],
+        variation: { yaw: 0.2, scale: [0.9, 1.1] }
+    } },
+    { op: 'node', scene: 'main', id: 'pier', value: { model: 'wharf' } }
+]);
+const page = inspectGenerator(project, 'wharf', 0, 3);
+console.log(page.total, page.nodes.map(n => n.id));
+const editable = editProject(project, [{ op: 'realize', id: 'wharf' }]);
+console.log(Object.keys(editable.models.wharf.nodes).length);
+```
+
+[Fields](src/fields/types.ts) also accept paths, points, weighted models,
+height maps and spatial masks. Override individual generated IDs in the
+model's `nodes` or use `realize` to replace the recipe with its current
+parts. The latter ends the procedural relationship. Keep the compact project
+as the master. `inspectGenerator` returns diagnostics and up to 32 entries.
+
+Use [surf](src/surf/grid.ts) for shallow water in a closed basin with
+obstacles, scheduled impulses and foam. Inspect its volume, depth and
+Courant number. [Particles](src/particles/index.ts) generate motion for
+spray, rain and other effects with an optional bouncing floor. These recipes
+produce local parts and baked clips. Use the model ID as the clip ID.
+The basin assumes one height per cell and cannot simulate overturning waves.
+
+[Fabric](src/fabric.ts) instead runs on the player's fixed physics clock.
+Bind `fabric` on a part with an unmodified plane or NURBS patch. Pin the
+row-major indices that should follow the moving frame. Wind uses world
+coordinates, while collision spheres follow the part. Keep the combined
+active cloth grids within 2,048 vertices per scene. For a character, the
+[skin binding](src/skin.ts) can use `surface: { smooth: 4 }` to propagate
+bone influence over neighboring triangles. Explicit seeds help separate
+nearby fingers or folded surfaces. Painted weights retain priority.
+
 ## Animation and play
+
+Use `delay` in seconds to stagger a single part's `motion`. Its clock holds
+at zero until then. For repeated parts, `phase` gives a shift in radians
+per copy. It has no effect on a part with a zero repeat index.
 
 A model can instance another model. A scene adds a camera, lights, optional
 environment, a controller and named cues. A cue can combine time, proximity,
@@ -492,11 +607,53 @@ Scenes exceeding the renderer's per-object light limit keep independently
 lit objects separate. Compare the actual frame and the reported viewport
 draws, including shadow draws, when evaluating a scene.
 
+## Render a film or a still
+
+These optional local commands accept the same saved document. Set `GODOT` to
+a local Godot 4 executable. The movie exporter needs a graphics context. It
+runs a separate viewport and may briefly open a small window. An installed
+[standalone Cycles](https://www.cycles-renderer.org/) executable in `CYCLES`
+enables a CPU path-traced still. Neither command needs a running editor.
+
+```sh
+node scripts/movie.mjs camera.simulation --out reel --width 960 --height 720 --length 4 --fps 24
+node scripts/still.mjs camera.simulation studio.png --time 2 --width 960 --height 720 --samples 24 --denoise
+```
+
+- **Movie.** Use `--scene ID` with neutral input, or `--take ID` to replay
+  a recording. Each PNG has a matching entry in `manifest.json` with its
+  output time, nearest physics tick, scene and camera. Simulation always
+  starts at tick zero, including after `--start SECONDS`. The output range
+  excludes its end. At 30 fps the first ten seconds end at tick 598 and
+  the next ten start at tick 600. Split a long film on frame boundaries.
+  Use an empty, new directory for each segment. The exporter limits each
+  segment to 1.2 billion pixels, 240 seconds and 60 fps. A `--camera` JSON
+  track can reframe a film while keeping the simulation intact. See the
+  [camera key format](scripts/movie.mjs) and [sampling rules](scripts/moviePlan.mjs).
+- **Still.** Use `--scene ID --time SECONDS` or `--take ID --tick N` to
+  reconstruct the pose in headless Godot. This captures the active camera,
+  part transforms and deformed surfaces, including fabric. The adapter
+  writes bounded, transient XML and image maps from validated attributes.
+  Only the host chooses local executables and output paths. The report
+  separates compilation, pose capture, preparation and rendering. Choose
+  `--threads N` and `--samples N` for the CPU budget. Denoising needs
+  Open Image Denoise in the standalone build.
+- **Comparison.** Match the scene, tick and framing first. The interactive
+  player uses real-time materials, environment lighting and post-processing.
+  Cycles reconstructs lights and physical surfaces for indirect transport.
+  Screen-space effects, animated water shading, parallax and tone mapping
+  differ. Use the player frames when exact gameplay appearance matters.
+  Keep the original document alongside both outputs.
+
+The adapters are separate from the browser runtime. Run `node --test tests/movie*.test.mjs tests/still.test.mjs`
+to check planning and export. Set both executables to include the native
+still test. Include `tests/pose*.test.mjs` to check the captured geometry.
+
 ## License and dependencies
 
 The compiler, examples and player scripts are [MIT licensed](LICENSE).
 [Manifold](https://github.com/elalish/manifold) supplies solid operations under
 Apache-2.0. [meshoptimizer](https://github.com/zeux/meshoptimizer) supplies
-optional mesh simplification under MIT. [Godot](https://github.com/godotengine/godot) is a separate MIT-licensed
+tangent generation and optional mesh simplification under MIT. [Godot](https://github.com/godotengine/godot) is a separate MIT-licensed
 runtime. This repository does not bundle engine binaries. Preserve applicable
 third-party notices when distributing a player.

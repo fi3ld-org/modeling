@@ -9,6 +9,9 @@ import type { Cage, CageTopologyEdit } from './types.ts';
 export function requireIndependentModifiers(cage: Cage) {
     for (const modifier of cage.modifiers ?? []) {
         switch (modifier.kind) {
+            case 'multires':
+                if (!modifier.layers?.length) break;
+                throw new Error('Remove sculpt layers before changing cage topology.');
             case 'projectUV':
                 if (!modifier.faces) break;
                 throw new Error(

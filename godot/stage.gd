@@ -9,6 +9,7 @@ const Shapes=preload("res://shapes.gd")
 var rig:=Rig.new()
 var shapes:=Shapes.new()
 var skins=preload("res://skin.gd").new()
+var fabric=preload("res://fabric.gd").new()
 var camera:=Camera3D.new()
 var parts:={}
 var meshes:={}
@@ -179,6 +180,8 @@ func enter(key:String,animate:bool)->void:
     for group in groups:draw_batch(group)
     rig.bind(stage.nodes,parts)
     skins.bind(stage.nodes,parts,meshes,shapes)
+    if not fabric.bind(stage.nodes,parts,skins.instances,gravity):
+        push_error("Could not bind fabric grid")
     if stage.has("game"):
         game=Controller.new()
         game.bind(container,stage.game,parts[stage.game.player],gravity)
@@ -198,6 +201,7 @@ func enter(key:String,animate:bool)->void:
     if c.has("orthographic"):camera.set_orthogonal(c.orthographic,0.07,4500)
     else:camera.set_perspective(c.get("fov",55),0.07,4500)
     pose()
+    fabric.reset()
     track_camera(0)
 
 func transform_for(key:String)->Transform3D:
@@ -259,6 +263,7 @@ func set_clock(value:float)->void:
         game.subject.position=game.actor.position
         game.float_on_water(value,game.subject.rotation.y,0.0,0.0)
     pose()
+    fabric.reset()
     track_camera(0)
 
 # move_and_slide reads the supporting body's velocity from the last solver
@@ -327,5 +332,6 @@ func step(dt:float,axis:Vector2,lift:float,jump:bool,action:bool)->void:
             var pair:String=str(body.get_meta("part"))+":"+str(other.get_meta("part","ground"))
             if not contact_log.has(pair) and contact_log.size()<64: contact_log.append(pair)
     finish_pose()
+    fabric.step(dt)
     check_cues(action,jump)
     track_camera(dt)

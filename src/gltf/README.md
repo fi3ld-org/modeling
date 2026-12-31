@@ -22,10 +22,13 @@ const bytes = exportGlb(compiled, 'main');
 - Visible nodes and their local transforms keep the compiled hierarchy and names. Hidden
   subtrees are omitted. Instances reuse the same geometry attributes and index buffers, even
   when assigned different materials. All triangles are counterclockwise in a Y-up frame.
-- Colors are converted from sRGB to linear factors. Procedural textures are embedded once as RGB
-  PNGs. Core metallic, roughness, opacity and double-sided settings are preserved. Optional
-  `KHR_texture_transform`, `KHR_materials_unlit` and `KHR_materials_emissive_strength` support
-  texture tiling, unlit materials and high emissive strength. Unlit surfaces use the base color.
+- Colors are converted from sRGB to linear factors. Each referenced tile embeds its RGB PNGs once,
+  including occlusion, roughness and metallic in the packed ORM channels and tangent-space
+  normals when present. Tangents split mirrored corners while keeping morph deltas and
+  skin influences aligned. Material factors, normal scale, opacity and double-sided settings
+  survive export. The relevant extensions are `KHR_materials_clearcoat`, `KHR_texture_transform`,
+  `KHR_materials_unlit` and `KHR_materials_emissive_strength`. Keep the original texture
+  credit with a distribution. Relief from the player's height map stays in the source.
 - The camera is fixed at the authored position and target. Orthographic cameras use square
   framing. Sun and point lights use `KHR_lights_punctual`. Lighting can differ between viewers.
 - The single optional animation plays one pass of the visible nodes' keyed transforms and shape weights. Position
@@ -63,7 +66,8 @@ notice. The pivot preserves the part's name and local transform.
 The exporter uses the original full-resolution mesh. Keep the editable project
 for detail requests, geometry recipes, weight painting and envelopes, hidden objects, physics, camera tracks,
 controller and event logic, procedural motion, aiming and inverse kinematics,
-animated water and atmosphere. These behaviors are outside this export.
+live fabric, animated water and atmosphere. Generated parts and baked clips use the same
+export rules as ordinary parts and clips. The procedural recipe remains in the source.
 The file embeds no scripts, file paths or external references.
 
 ## Verification

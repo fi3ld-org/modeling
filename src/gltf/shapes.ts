@@ -22,10 +22,19 @@ export function shapeTargets(meshes: CompiledProject['meshes'], bin: Binary) {
         const a = meshes[base],
             b = meshes[name];
         const positions = delta(a.positions, b.positions);
+        // glTF only animates XYZ. The frame keeps the base handedness.
+        const tangent =
+            a.tangents && b.tangents
+                ? Float32Array.from(
+                      a.tangents.filter((_, k) => k % 4 !== 3),
+                      (x, i) => b.tangents![i + Math.floor(i / 3)] - x
+                  )
+                : undefined;
         const { min, max } = bounds(positions);
         const target = {
             POSITION: bin.accessor(positions, 'VEC3', VERTEX, { min, max }),
             NORMAL: bin.accessor(delta(a.normals, b.normals), 'VEC3', VERTEX),
+            ...(tangent && { TANGENT: bin.accessor(tangent, 'VEC3', VERTEX) }),
         };
         cache.set(key, target);
         return target;

@@ -2,10 +2,29 @@ import { check, numbers, only, record, vector } from './checks.ts';
 import { pointKey } from './geometry/math.ts';
 import { checkMesh, MAX_VERTICES } from './geometry/validation.ts';
 import type { Mesh, Point3 } from './geometry/types.ts';
+import { capsule, distance2, type Capsule } from './skin/capsule.ts';
+import { bindSurface, validateSurface } from './skin/surface.ts';
 
 export type SkinBinding = {
     bones: { start: Point3; end?: Point3; radius: number }[];
     paint?: { vertices: number[]; weights: [bone: number, weight: number][] }[];
+    /** Opt in to binding along welded mesh paths. Explicit seeds replace a bone's automatic seeds. */
+    surface?: { smooth?: number; seeds?: { bone: number; vertices: number[] }[] };
+};
+
+export type SkinReport = {
+    vertices: number;
+    edges: number;
+    components: number;
+    fallbackComponents: number;
+    bones: {
+        bone: number;
+        seeds: number;
+        vertices: number;
+        dominant: number;
+        totalWeight: number;
+        maxWeight: number;
+    }[];
 };
 
 /** Four contiguous slots per render vertex. Counts refer to unique welded points. */
@@ -14,6 +33,8 @@ export type SkinWeights = {
     weights: Float32Array;
     uncovered: number;
     painted: number;
+    /** Surface diagnostics count the final four-slot distributions, including paint. */
+    report?: SkinReport;
 };
 
 const SLOTS = 4;
@@ -51,9 +72,10 @@ function distribution(input: unknown, count: number) {
 
 function readBinding(value: unknown) {
     record(value, 'skin');
-    only(value, 'bones paint', 'skin');
+    only(value, 'bones paint surface', 'skin');
     const { bones, paint = [] } = value;
     check(Array.isArray(bones) && bones.length >= 1 && bones.length <= 64, 'skin bone count');
+    if (value.surface !== undefined) validateSurface(value.surface, bones.length);
     for (const bone of bones) {
         only(bone, 'start end radius', 'skin bone');
         vector(bone.start, 3, -LIMIT, LIMIT);
@@ -83,34 +105,6 @@ function readBinding(value: unknown) {
 /** Validate a binding independently of the final mesh. */
 export function validateSkin(value: unknown): asserts value is SkinBinding {
     readBinding(value);
-}
-
-function capsule({ start, end = start, radius }: SkinBinding['bones'][number]) {
-    // Canonical endpoint order makes reversing a segment give the same floating-point result.
-    for (let i = 0; i < 3; i++) {
-        if (start[i] === end[i]) continue;
-        if (start[i] > end[i]) [start, end] = [end, start];
-        break;
-    }
-    const dx = end[0] - start[0],
-        dy = end[1] - start[1],
-        dz = end[2] - start[2];
-    return { start, dx, dy, dz, length2: dx * dx + dy * dy + dz * dz, radius2: radius * radius };
-}
-
-type Capsule = ReturnType<typeof capsule>;
-
-function distance2(b: Capsule, x: number, y: number, z: number) {
-    x -= b.start[0];
-    y -= b.start[1];
-    z -= b.start[2];
-    if (b.length2 > 0) {
-        const t = Math.max(0, Math.min(1, (x * b.dx + y * b.dy + z * b.dz) / b.length2));
-        x -= t * b.dx;
-        y -= t * b.dy;
-        z -= t * b.dz;
-    }
-    return (x * x + y * y + z * z) / b.radius2;
 }
 
 function automatic(
@@ -166,6 +160,9 @@ export function bindSkin(mesh: Mesh, binding: SkinBinding): SkinWeights {
         uncovered: 0,
         painted: 0,
     };
+    if (binding.surface !== undefined) {
+        return bindSurface(mesh, binding.surface, anchors, overrides, output);
+    }
     const { bones, weights } = output;
     const { positions } = mesh;
     for (let i = 0; i < vertices; i++) {

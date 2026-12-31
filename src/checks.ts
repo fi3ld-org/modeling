@@ -17,6 +17,12 @@ export function only(value: unknown, keys: string, detail: string) {
     const allowed = keys.split(' ');
     for (const key of Object.keys(value)) check(allowed.includes(key), detail + '.' + key);
 }
+/** Keep unknown recipe keys so the nested validator can reject them. */
+export function without<T extends object, K extends keyof T>(source: T, ...keys: K[]): Omit<T, K> {
+    const data = { ...source };
+    for (const key of keys) delete data[key];
+    return data;
+}
 export function id(value: unknown): asserts value is string {
     check(
         typeof value === 'string' &&

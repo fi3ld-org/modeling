@@ -1,10 +1,21 @@
 import { check, finiteJson, id, only, reference, transform } from './checks.ts';
 import type { Collection, Edit, Project } from './types.ts';
-import { validateProject } from './validate.ts';
+import { validateProject, checkedProject } from './validate.ts';
+import { realizeModel } from './generators.ts';
 import { validateSkin } from './skin.ts';
 import { applyCageEdit, checkCagePaint } from './controlCage.ts';
 import { localModel } from './instances.ts';
-import { applyCageTopologyEdit, applyCageTransform } from './geometry/index.ts';
+import {
+    applyCageTopologyEdit,
+    applyCageTransform,
+    buildMesh,
+    estimateMesh,
+    quadCage,
+    appendSculptLayer,
+    setSculptLevel,
+    setSculptStrength,
+    removeSculptLayer,
+} from './geometry/index.ts';
 import { applyNurbsEdit } from './geometry/nurbsEdit.ts';
 import { pullSurface } from './nurbsControl.ts';
 import { packPaint } from './packPaint.ts';
@@ -25,9 +36,15 @@ export function emptyProject(): Project {
     };
 }
 
-export function readProject(text: string): Project {
+function parseProject(text: string): unknown {
     check(typeof text === 'string' && text.length <= 2_000_000, 'source length');
-    const data: unknown = JSON.parse(text);
+    return JSON.parse(text);
+}
+export function readExpandedProject(text: string): Project {
+    return checkedProject(parseProject(text));
+}
+export function readProject(text: string): Project {
+    const data = parseProject(text);
     validateProject(data);
     return data;
 }
@@ -90,15 +107,68 @@ export function editProject(project: Project, edits: readonly Edit[]): Project {
     let remainingCorners = 1_000_000;
     let remainingCopyBytes = 2_000_000;
     let remainingPaintFaces = 65536;
+    let remainingLayerEdits = 32;
+    let remainingRealizations = 32;
     for (const step of structuredClone(edits) as readonly Edit[]) {
         id(step.id);
         switch (step.op) {
+            case 'generate': {
+                only(step, 'op id value', 'generate');
+                const model = (next.models[step.id] ??= { nodes: {} });
+                model.generator = step.value;
+                break;
+            }
+            case 'realize':
+                only(step, 'op id', 'realize');
+                check(remainingRealizations-- > 0, 'realization count');
+                remainingCopyBytes = realizeModel(next, step.id, remainingCopyBytes);
+                break;
             case 'packPaint':
                 remainingPaintFaces = packPaint(next, step, remainingPaintFaces);
                 break;
             case 'localModel':
                 remainingCopyBytes = localModel(next, step, remainingCopyBytes);
                 break;
+            case 'sculptLayer':
+            case 'sculptLevel':
+            case 'sculptStrength':
+            case 'removeSculptLayer': {
+                const mesh = reference(step.id, next.meshes, 'mesh');
+                check(mesh.kind !== 'solid', 'sculpt a source mesh');
+                check(--remainingLayerEdits >= 0, 'batch sculpt layers');
+                if (step.op === 'sculptLayer') {
+                    only(step, 'op id value', 'sculpt layer');
+                    const target = setSculptLevel(mesh, step.value?.level);
+                    remainingCorners -= estimateMesh(target).triangles * 3;
+                    check(remainingCorners >= 0, 'sculpt batch budget');
+                    next.meshes[step.id] = appendSculptLayer(mesh, step.value);
+                } else if (step.op === 'sculptLevel') {
+                    only(step, 'op id level', 'sculpt level');
+                    checkCagePaint(next, step.id);
+                    next.meshes[step.id] = setSculptLevel(mesh, step.level);
+                } else if (step.op === 'sculptStrength') {
+                    only(step, 'op id index strength', 'sculpt strength');
+                    next.meshes[step.id] = setSculptStrength(mesh, step.index, step.strength);
+                } else {
+                    only(step, 'op id index', 'sculpt layer removal');
+                    next.meshes[step.id] = removeSculptLayer(mesh, step.index);
+                }
+                break;
+            }
+            case 'quadCage': {
+                only(step, 'op id from options', 'quad cage');
+                const source = reference(step.from, next.meshes, 'mesh');
+                check(!Object.hasOwn(next.meshes, step.id), 'mesh already exists ' + step.id);
+                check(source.kind !== 'solid', 'build a cage from a source mesh');
+                const estimate = estimateMesh(source);
+                remainingCorners -= estimate.triangles * 3 + estimate.vertices;
+                check(remainingCorners >= 0, 'cage batch budget');
+                const cage = quadCage(buildMesh(source), step.options);
+                remainingCopyBytes -= new TextEncoder().encode(JSON.stringify(cage)).length;
+                check(remainingCopyBytes >= 0, 'cage copy budget');
+                next.meshes[step.id] = cage;
+                break;
+            }
             case 'copyMesh': {
                 only(step, 'op id from', 'mesh copy');
                 const mesh = reference(step.from, next.meshes, 'mesh');
@@ -223,6 +293,21 @@ export function editProject(project: Project, edits: readonly Edit[]): Project {
                     step.op === 'pullSurface'
                         ? pullSurface(mesh, step)
                         : applyNurbsEdit(mesh, step);
+                break;
+            }
+            case 'finish': {
+                only(step, 'op id value', 'finish edit');
+                const source = reference(step.id, next.textures, 'texture');
+                check(source.kind !== 'raster', 'a finish needs a procedural palette');
+                const { colors, seed, size, strokes } = source;
+                next.textures[step.id] = {
+                    kind: 'finish',
+                    finish: step.value,
+                    colors,
+                    ...(seed !== undefined && { seed }),
+                    ...(size !== undefined && { size }),
+                    ...(strokes !== undefined && { strokes }),
+                };
                 break;
             }
             case 'stroke':

@@ -2,13 +2,18 @@ import type { Geometry, Modifier, Point3 } from './geometry/types.ts';
 import type { LevelRequest } from './levels.ts';
 import type { SkinBinding } from './skin.ts';
 import type { CageEdit } from './controlCage.ts';
-import type { CageTopologyEdit, CageTransformEdit } from './geometry/index.ts';
+import type { CageTopologyEdit, CageTransformEdit, QuadOptions } from './geometry/index.ts';
 import type { Stroke } from './ink.ts';
 import type { Take } from './take.ts';
 import type { LocalModelEdit } from './instances.ts';
 import type { NurbsEdit } from './geometry/nurbsEdit.ts';
 import type { SurfacePull } from './nurbsControl.ts';
 import type { PackPaint } from './packPaint.ts';
+import type { Finish } from './pbr/index.ts';
+import type { Raster } from './pbr/raster/index.ts';
+import type { Fabric } from './fabric.ts';
+import type { Generator } from './generators.ts';
+import type { SculptLayerInput } from './geometry/types.ts';
 
 export type Vec3 = Point3;
 export type Transform = { position?: Vec3; rotation?: Vec3; scale?: Vec3 };
@@ -30,16 +35,24 @@ export type Material = {
     doubleSided?: boolean;
     texture?: string;
     uvScale?: number;
+    normalScale?: number;
+    heightScale?: number;
+    coat?: number;
+    coatRoughness?: number;
     water?: { depth: string; foam: string; amplitude: number; frequency: number; speed: number };
 };
-export type Texture = {
+export type Pattern = {
     kind: 'grain' | 'ridges' | 'tiles' | 'marble' | 'clouds';
-    colors: [string, string];
-    strokes?: Stroke[];
-    seed?: number;
     frequency?: number;
-    size?: number;
 };
+export type Texture = (
+    | ((Pattern | { kind: 'finish'; finish: Finish }) & {
+          colors: [string, string];
+          seed?: number;
+          size?: number;
+      })
+    | ({ kind: 'raster' } & Raster)
+) & { strokes?: Stroke[] };
 export type VectorTrack = {
     node: string;
     property: 'position' | 'rotation' | 'scale' | 'target';
@@ -103,10 +116,11 @@ export type Part = Transform & {
     /** One local node per influence, in the order of the mesh's binding. */
     joints?: string[];
     morph?: Morph;
+    fabric?: Fabric;
     light?: { color: string; energy: number; range: number };
     hidden?: boolean;
 };
-export type Model = { nodes: Record<string, Part>; clips?: string[] };
+export type Model = { nodes: Record<string, Part>; clips?: string[]; generator?: Generator };
 export type Camera = {
     position: Vec3;
     target: Vec3;
@@ -117,6 +131,21 @@ export type Camera = {
     orthographic?: number;
 };
 export type Environment = {
+    /** Window reflections in the sky, independent of the visible backdrop. */
+    softboxes?: Array<{
+        direction: Vec3;
+        size: [number, number];
+        color: string;
+        energy: number;
+        roll?: number;
+    }>;
+    skyFill?: number;
+    exposure?: number;
+    tone?: 'linear' | 'filmic' | 'aces' | 'reinhard' | 'agx';
+    shadowDistance?: number;
+    shadowBias?: number;
+    shadowNormalBias?: number;
+    shadowOpacity?: number;
     sky?: string;
     horizon?: string;
     ground?: string;
@@ -160,7 +189,7 @@ export type Game = {
     cameraRelative?: boolean;
     water?: string;
 };
-export type Scene = Model & {
+export type Scene = Omit<Model, 'generator'> & {
     camera: Camera;
     environment?: Environment;
     game?: Game;
@@ -194,6 +223,13 @@ export type Edit =
     | CageTopologyEdit
     | CageTransformEdit
     | { op: 'stroke'; id: string; index?: number; value: Stroke }
+    | { op: 'finish'; id: string; value: Finish }
+    | { op: 'generate'; id: string; value: Generator }
+    | { op: 'realize'; id: string }
+    | { op: 'sculptLayer'; id: string; value: SculptLayerInput }
+    | { op: 'sculptLevel'; id: string; level: number }
+    | { op: 'sculptStrength'; id: string; index: number; strength: number }
+    | { op: 'removeSculptLayer'; id: string; index: number }
     | { op: 'removeStroke'; id: string; index: number }
     | { op: 'put' | 'remove'; collection: Collection; id: string; value?: unknown }
     | {
@@ -207,6 +243,7 @@ export type Edit =
     | { op: 'removeCue'; scene: string; id: string }
     | { op: 'node' | 'removeNode'; scene?: string; model?: string; id: string; value?: Part }
     | { op: 'copyMesh'; id: string; from: string }
+    | { op: 'quadCage'; id: string; from: string; options?: QuadOptions }
     | { op: 'morph'; scene?: string; model?: string; id: string; value: Morph }
     | { op: 'removeMorph'; scene?: string; model?: string; id: string }
     | { op: 'transform'; scene?: string; model?: string; id: string; value: Transform }

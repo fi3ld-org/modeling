@@ -1,4 +1,5 @@
 import { check, id, only, reference } from './checks.ts';
+import { expandGenerators } from './generators.ts';
 import type { Model, Part, Project } from './types.ts';
 
 export type UsageQuery = {
@@ -133,7 +134,7 @@ function analyze(p: Project, q: UsageQuery, offset: number, limit: number) {
         const hidden = visibility(owner);
         const rows: Row[] = [];
         const names = Object.keys(owner.nodes);
-        check(names.length <= 512, 'usage node count');
+        check(names.length <= (collection === 'models' ? 2048 : 512), 'usage node count');
         let clip = false;
         if (q.collection === 'clips') {
             check((owner.clips?.length ?? 0) <= 32, 'usage clip count');
@@ -283,6 +284,7 @@ function instances(scenes: Map<string, Plan>, offset: number, limit: number) {
  * included). Both pages share one cursor, even when only one list has entries left. */
 export function inspectUsage(p: Project, query: UsageQuery) {
     validateUsageQuery(query);
+    p = expandGenerators(p);
     const { collection, id, offset = 0, limit = 6 } = query;
     check(Object.hasOwn(p[collection], id), 'missing usage resource ' + id);
     const graph = analyze(p, query, offset, limit);

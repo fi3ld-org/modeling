@@ -27,10 +27,11 @@ class Binding:
             envelope=envelope.merge(target.get_aabb())
             var shape:=[]
             shape.resize(Mesh.ARRAY_MAX)
-            # Only positions and normals change. Indices, UVs and the skin
-            # come from the base. Godot generates matching tangents for both.
+            # Mapped poses share a seam split and carry their own tangent frames.
+            # For plain meshes let Godot generate tangents for both.
             shape[Mesh.ARRAY_VERTEX]=data[Mesh.ARRAY_VERTEX]
             shape[Mesh.ARRAY_NORMAL]=data[Mesh.ARRAY_NORMAL]
+            shape[Mesh.ARRAY_TANGENT]=data[Mesh.ARRAY_TANGENT]
             shapes.append(shape)
         mesh.blend_shape_mode=Mesh.BLEND_SHAPE_MODE_NORMALIZED
         mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,base,shapes)
@@ -72,7 +73,7 @@ func reuse(key:String,source:ArrayMesh,previous)->void:
         return
     var arrays:=source.surface_get_arrays(0)
     if arrays.size()!=Mesh.ARRAY_MAX:return
-    arrays[Mesh.ARRAY_TANGENT]=null
+    if not source.has_meta("mapped"):arrays[Mesh.ARRAY_TANGENT]=null
     sources[key]=arrays
 
 # Preserve a generated draw mesh only when the base and every target are

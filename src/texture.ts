@@ -1,5 +1,8 @@
-import type { Texture } from './types.ts';
+import type { Texture, Pattern } from './types.ts';
 import { prepareInk, rgb } from './ink.ts';
+import { finishPixels } from './pbr/index.ts';
+import { decodeRaster } from './pbr/raster/index.ts';
+import { without } from './checks.ts';
 
 export function randomSource(seed: number) {
     let n = seed >>> 0;
@@ -10,15 +13,30 @@ export function randomSource(seed: number) {
 }
 
 /** Keep the generated RGB pattern as the reference for every eraser. */
-export function texturePixels(t: Texture) {
+export type PixelMaps = {
+    size: number;
+    data: Uint8Array;
+    orm?: Uint8Array;
+    normal?: Uint8Array;
+    height?: Uint8Array;
+};
+export function texturePixels(t: Texture): PixelMaps {
     const size = t.size ?? 128;
     const ink = t.strokes !== undefined ? prepareInk(t.strokes, size) : undefined;
+    if (t.kind === 'raster') {
+        const { base, orm, normal, height } = decodeRaster(without(t, 'kind', 'strokes'));
+        return { size, data: ink ? ink.paint(base) : base, orm, normal, ...(height && { height }) };
+    }
+    if (t.kind === 'finish') {
+        const { base, ...maps } = finishPixels(t.finish, size, t.colors, t.seed ?? 1);
+        return { size, data: ink ? ink.paint(base) : base, ...maps };
+    }
     const base = pattern(t, size);
     return { size, data: ink ? ink.paint(base) : base };
 }
 
 /** Periodic value noise. Both coordinates wrap, including fractional octave boundaries. */
-function pattern(t: Texture, size: number) {
+function pattern(t: Texture & Pattern, size: number) {
     const data = new Uint8Array(size * size * 3);
     const [a, b] = t.colors.map(rgb);
     if (t.colors[0] === t.colors[1]) {

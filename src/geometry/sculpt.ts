@@ -5,6 +5,8 @@ import type { Brush, MeshEstimate, Point3 } from './types.ts';
 import type { Surface } from './surface.ts';
 import type { Topology } from './topology.ts';
 
+export const MAX_BRUSH_WORK = 8_388_608;
+
 /** Inflate can inspect every incident face. Count that separately from testing each center. */
 export function brushWork(strokes: Brush[], estimate: MeshEstimate, mirrored: boolean): number {
     list(strokes, 1, 64);
@@ -113,9 +115,16 @@ function stamp(t: Topology, brush: Brush, axis: number | undefined) {
     t.points = next;
 }
 
+/** Stamps replace the point array, leaving the input frame available for layer capture. */
+export function sculptPoints(t: Topology, strokes: Brush[], axis?: number) {
+    const active = { ...t };
+    for (const brush of strokes) stamp(active, brush, axis);
+    return active.points;
+}
+
 export function sculpt(mesh: Surface, strokes: Brush[], axis?: number) {
     const t = topology(mesh);
-    for (const brush of strokes) stamp(t, brush, axis);
+    t.points = sculptPoints(t, strokes, axis);
     setPoints(mesh, t.ids, t.points);
     verifyTopology(mesh, t.points.length, t.boundary.length);
 }

@@ -9,6 +9,7 @@ import {
     reference,
     transform,
     vector,
+    without,
 } from './checks.ts';
 import { estimateMesh } from './geometry/index.ts';
 import { INK_BUDGET, validateInk, checkTextureSize } from './ink.ts';
@@ -17,6 +18,10 @@ import { validateRig } from './rig.ts';
 import { validateMorph, validateWeightTrack } from './shapes.ts';
 import { validateSkin } from './skin.ts';
 import { validateTakes } from './take.ts';
+import { validateFinish } from './pbr/index.ts';
+import { validateRaster } from './pbr/raster/index.ts';
+import { validateFabric } from './fabric.ts';
+import { expandGenerators } from './generators.ts';
 import type {
     Body,
     Camera,
@@ -46,7 +51,7 @@ function options(
 function material(m: Material, p: Project) {
     only(
         m,
-        'color metallic roughness emission energy opacity unlit doubleSided texture uvScale water',
+        'color metallic roughness emission energy opacity unlit doubleSided texture uvScale water normalScale heightScale coat coatRoughness',
         'material'
     );
     color(m.color);
@@ -59,8 +64,20 @@ function material(m: Material, p: Project) {
         unlit: 'boolean',
         doubleSided: 'boolean',
         uvScale: [0.001, 1000],
+        normalScale: [0, 4],
+        heightScale: [0, 8],
+        coat: [0, 1],
+        coatRoughness: [0, 1],
     });
-    if (m.texture !== undefined) reference(m.texture, p.textures, 'texture');
+    const map = m.texture === undefined ? undefined : reference(m.texture, p.textures, 'texture');
+    const physical = map?.kind === 'finish' || map?.kind === 'raster';
+    if (m.normalScale !== undefined || m.heightScale !== undefined)
+        check(physical, 'normal or height needs a finish or raster');
+    if (m.heightScale !== undefined && map?.kind === 'raster')
+        check(map.height, 'missing raster height');
+    if (m.coatRoughness !== undefined) check(m.coat !== undefined, 'coat roughness needs a coat');
+    if (m.coat !== undefined || physical)
+        check(!m.unlit && !m.water, 'physical materials require a lit solid surface');
     if (m.water !== undefined) {
         const w = m.water;
         only(w, 'depth foam amplitude frequency speed', 'water');
@@ -74,7 +91,7 @@ function material(m: Material, p: Project) {
 function environment(e: Environment) {
     only(
         e,
-        'sky horizon ground ambient fill sun energy direction shadows fog gravity',
+        'sky horizon ground ambient fill sun energy direction shadows fog gravity softboxes skyFill exposure tone shadowDistance shadowBias shadowNormalBias shadowOpacity',
         'environment'
     );
     options(e, {
@@ -86,9 +103,32 @@ function environment(e: Environment) {
         sun: 'color',
         energy: [0, 16],
         shadows: 'boolean',
+        skyFill: [0, 1],
+        exposure: [0.02, 16],
+        shadowDistance: [0.1, 10000],
+        shadowBias: [0, 1],
+        shadowNormalBias: [0, 10],
+        shadowOpacity: [0, 1],
         fog: [0, 1],
         gravity: [0, 100],
     });
+    if (e.tone !== undefined)
+        check(['linear', 'filmic', 'aces', 'reinhard', 'agx'].includes(e.tone), 'tone');
+    if (e.softboxes !== undefined) {
+        check(
+            Array.isArray(e.softboxes) && e.softboxes.length > 0 && e.softboxes.length <= 6,
+            'softboxes'
+        );
+        for (const box of e.softboxes) {
+            only(box, 'direction size color energy roll', 'softbox');
+            vector(box.direction);
+            check(Math.hypot(...box.direction) > 0.01, 'softbox direction');
+            vector(box.size, 2, 2, 150);
+            color(box.color);
+            numbers(box.energy, 0, 64, 'softbox energy');
+            if (box.roll !== undefined) numbers(box.roll, -360, 360, 'softbox roll');
+        }
+    }
     if (e.direction !== undefined) {
         vector(e.direction);
         check(Math.hypot(...e.direction) > 0.01, 'sun direction');
@@ -141,7 +181,7 @@ function repeat(r: Repeat) {
 function part(n: Part, p: Project) {
     only(
         n,
-        'position rotation scale parent mesh material model repeat body motion light hidden aim ik joints morph',
+        'position rotation scale parent mesh material model repeat body motion light hidden aim ik joints morph fabric',
         'part'
     );
     transform(n);
@@ -150,6 +190,7 @@ function part(n: Part, p: Project) {
     if (n.material !== undefined) reference(n.material, p.materials, 'material');
     if (n.model !== undefined) reference(n.model, p.models, 'model');
     if (n.morph !== undefined) validateMorph(n, p);
+    if (n.fabric !== undefined) validateFabric(n, p);
     if (n.joints !== undefined) {
         check(
             n.mesh && !n.repeat && !n.body && !n.model,
@@ -255,7 +296,7 @@ function game(g: Game, scene: Scene, project: Project) {
     }
 }
 function model(m: Model, p: Project, scene: boolean) {
-    const names = dictionary(m.nodes, 512, 'nodes');
+    const names = dictionary(m.nodes, scene ? 512 : 2048, 'nodes');
     check(!names.includes('camera'), 'reserved node camera');
     for (const name of names) {
         const n = m.nodes[name];
@@ -372,14 +413,20 @@ export const MAX_SHAPE_VERTICES = 1_000_000;
 
 /** Validate the whole document, including inactive assets, before accepting any edit. */
 export function validateProject(input: unknown): asserts input is Project {
+    checkedProject(input);
+}
+
+/** Project with generated models resolved. Callers must snapshot live input before an await. */
+export function checkedProject(input: unknown): Project {
     finiteJson(input);
     only(
         input,
         'format version entry meshes materials textures models clips scenes levels skins takes',
         'document'
     );
-    const p = input as Project;
-    check(p.format === 'fi3ld.simulation' && p.version === 1, 'file version');
+    const source = input as Project;
+    check(source.format === 'fi3ld.simulation' && source.version === 1, 'file version');
+    const p = expandGenerators(source);
     const meshes = dictionary(p.meshes, 256, 'meshes');
     const facesById = new Map<string, number>();
     const levelBounds = new Map<string, number>();
@@ -452,14 +499,23 @@ export function validateProject(input: unknown): asserts input is Project {
     let ink = 0;
     for (const name of dictionary(p.textures, 64, 'textures')) {
         const t = p.textures[name];
-        only(t, 'kind colors seed frequency size strokes', 'texture');
-        check(
-            ['grain', 'ridges', 'tiles', 'marble', 'clouds'].includes(t.kind),
-            'texture generator'
-        );
-        check(Array.isArray(t.colors) && t.colors.length === 2, 'palette');
-        t.colors.forEach(color);
-        options(t, { seed: 'integer', frequency: [0.01, 64], size: 'integer' });
+        if (t?.kind === 'raster') {
+            validateRaster(without(t, 'kind', 'strokes'));
+        } else {
+            if (t?.kind === 'finish') {
+                only(t, 'kind colors seed size strokes finish', 'finish texture');
+                validateFinish(t.finish);
+            } else {
+                only(t, 'kind colors seed frequency size strokes', 'texture');
+                check(
+                    ['grain', 'ridges', 'tiles', 'marble', 'clouds'].includes(t.kind),
+                    'texture generator'
+                );
+            }
+            check(Array.isArray(t.colors) && t.colors.length === 2, 'palette');
+            t.colors.forEach(color);
+            options(t, { seed: 'integer', frequency: [0.01, 64], size: 'integer' });
+        }
         checkTextureSize(t.size ?? 128);
         texels += (t.size ?? 128) ** 2;
         check(texels <= 2097152, 'texture budget');
@@ -558,4 +614,5 @@ export function validateProject(input: unknown): asserts input is Project {
     for (const s of Object.values(p.scenes)) count(s, 0);
     for (const m of Object.values(p.models)) validateRig(m, p);
     for (const s of Object.values(p.scenes)) validateRig(s, p);
+    return p;
 }

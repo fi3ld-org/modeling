@@ -1,0 +1,127 @@
+extends SceneTree
+
+const Geometry=preload("res://mesh.gd")
+const Observation=preload("res://observation.gd")
+
+# A take uses the player's normal input path. With no take, run the same
+# simulation with neutral controls, independent of the desktop keyboard.
+class Recorder extends "res://player.gd":
+    var steps:=0
+
+    func _physics_process(dt:float)->void:
+        if not play or not container:return
+        if controls:super(dt)
+        else:
+            sync_platforms()
+            step(dt,Vector2.ZERO,0.0,false,false)
+        steps+=1
+
+var stage:=Recorder.new()
+var screen:=SubViewport.new()
+var film:=Camera3D.new()
+var config:Dictionary
+var frames:=[]
+var drawing:={}
+var key:=0
+
+func _initialize()->void:
+    config=JSON.parse_string(FileAccess.get_file_as_string("res://movie-options.json"))
+    # Hold the entire tree just for the initial frame. Never freeze and resume
+    # physics bodies between samples, even at non-divisor frame rates.
+    paused=true
+    if not config.trace:
+        root.set_flag(Window.FLAG_NO_FOCUS,true)
+        root.set_flag(Window.FLAG_MOUSE_PASSTHROUGH,true)
+        root.transparent_bg=true
+    screen.own_world_3d=true
+    screen.size=Vector2i(config.width,config.height)
+    screen.msaa_3d=root.msaa_3d
+    screen.render_target_update_mode=SubViewport.UPDATE_DISABLED
+    root.add_child(screen)
+    screen.add_child(stage)
+    stage.set_process_unhandled_input(false)
+    stage.set_process(false)
+    screen.add_child(film)
+    film.make_current()
+
+# The gameplay camera still controls movement, chase smoothing and all input.
+# Film keys are in world space at absolute output time, spanning scene changes.
+func frame_camera(at:float)->Dictionary:
+    var original:=stage.camera
+    var target:=stage.pivot
+    film.keep_aspect=original.keep_aspect
+    film.global_transform=original.global_transform
+    if original.projection==Camera3D.PROJECTION_ORTHOGONAL:
+        film.set_orthogonal(original.size,original.near,original.far)
+    else:film.set_perspective(original.fov,original.near,original.far)
+    if config.has("camera"):
+        var keys:Array=config.camera
+        while key+1<keys.size() and keys[key+1].time<=at:key+=1
+        var a:Dictionary=keys[key]
+        var b:Dictionary=keys[mini(key+1,keys.size()-1)]
+        var t:=0.0 if a.time==b.time else clampf((at-a.time)/(b.time-a.time),0.0,1.0)
+        var eye:=Geometry.vec(a.position).lerp(Geometry.vec(b.position),t)
+        target=Geometry.vec(a.target).lerp(Geometry.vec(b.target),t)
+        var up:=Vector3.BACK if absf(eye.direction_to(target).y)>0.999 else Vector3.UP
+        film.look_at_from_position(eye,target,up)
+        if a.has("fov"):
+            film.keep_aspect=Camera3D.KEEP_HEIGHT
+            film.set_perspective(lerpf(a.fov,b.fov,t),original.near,original.far)
+    var result:={"position":Observation.array(film.global_position),"target":Observation.array(target)}
+    if film.projection==Camera3D.PROJECTION_ORTHOGONAL:result.size=film.size
+    else:result.fov=film.fov
+    return result
+
+func collect()->void:
+    if drawing.is_empty() or drawing.tick!=stage.steps or drawing.scene!=stage.scene_id:
+        push_error("The movie viewport missed a physics tick")
+        return
+    var image:=screen.get_texture().get_image()
+    if not image or image.is_empty() or image.get_size()!=screen.size:
+        push_error("The movie viewport did not render at the requested size")
+        return
+    var path:="res://frame-%06d.png"%frames.size()
+    if FileAccess.file_exists(path) or image.save_png(path)!=OK:
+        push_error("Could not save a new PNG frame")
+        return
+    frames.append(drawing)
+    drawing={}
+
+func finish()->void:
+    var stream:=FileAccess.open("res://movie-result.json",FileAccess.WRITE)
+    if not stream:
+        push_error("Cannot write the movie manifest")
+        return
+    stream.store_string(JSON.stringify(frames,"",false,true))
+    stream.close()
+
+func _process(_delta:float)->bool:
+    if not stage.container or not film.is_current() or screen.size!=Vector2i(config.width,config.height):
+        push_error("Could not prepare the movie stage")
+        return true
+    if not drawing.is_empty():
+        push_error("Missing movie draw callback")
+        return true
+    if frames.size()==config.ticks.size():
+        finish()
+        return true
+    if config.has("take") and (not stage.controls or stage.controls.id!=config.take or stage.controls.tick!=stage.steps):
+        push_error("The movie lost its take")
+        return true
+    var requested:=int(config.ticks[frames.size()])
+    if stage.steps>requested:
+        push_error("Skipped a scheduled movie frame")
+        return true
+    if stage.steps==requested:
+        # A trim on a frame boundary must reproduce the original timestamps.
+        var at:float=(config.start*config.fps+frames.size())/float(config.fps)
+        var frame:={"at":at,"tick":stage.steps,"scene":stage.scene_id,"time":stage.elapsed,
+            "camera":frame_camera(at)}
+        if stage.game:frame.player=Observation.array(stage.game.subject.position)
+        if config.trace:frames.append(frame)
+        else:
+            drawing=frame
+            screen.render_target_update_mode=SubViewport.UPDATE_ONCE
+            RenderingServer.frame_post_draw.connect(collect,CONNECT_ONE_SHOT)
+    paused=false
+    return false
