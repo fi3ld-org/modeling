@@ -89,9 +89,46 @@ rejects unresolvable time collisions or turns and limits subdivision to 32 level
 Keep the editable project for retiming and changing the procedural controls.
 
 Timed export rejects game controllers, cues, follow or smoothed cameras, and visible
-parts using input drivers, aiming, inverse kinematics, dynamic or moving bodies, fabric
+parts using input drivers, aiming, inverse kinematics, dynamic or moving bodies, unrecorded fabric
 or water shaders. Static collision shapes do not export. Hidden subtrees are omitted,
 including their motion. Bone and shape channels retain the normal GLB binding rules.
+
+## Recorded fabric
+
+Set `GODOT` to the native executable and choose a duration of 1 to 1,440
+whole physics ticks at 60 Hz. For example, record four seconds with
+
+```sh
+node scripts/scene.mjs flag.simulation --scene main --glb flag.glb --motion-duration 4 --bake-cloth
+```
+
+The CLI starts the project's player headlessly and records each fabric
+instance from tick zero through the last tick, inclusive. The transform
+sample rate is independent of the physics clock. A shared mesh can deform
+differently on two objects. Ordinary GLB export never starts a process.
+
+To supply a recording directly, pass `cloth: { ticks, tracks }` alongside
+`motionDuration` to `exportGlb`. Use increasing whole ticks from zero to
+`60 * motionDuration`. Follow compiled fabric node order, including hidden
+parts. Each track has the instance `id`, local `positions` and unit `normals`,
+plus unit `tangents` for tangent-space materials. Pack each channel as
+Float32 XYZ triples in draw vertex order, one whole frame after another.
+Only recorded poses are checked. Intermediate weights interpolate linearly.
+
+The exporter tries a reduced set of morph targets and checks every recorded
+vertex after float32 encoding against limits of 0.001 position units and 1°
+of normal direction. If that fails, or the material requires tangents, it
+keeps all poses with sparse one-hot weights. A pose outside tolerance even
+at full resolution fails the export. glTF morphs can change tangent XYZ
+but keep the rest handedness. The CLI reports the number of sign changes.
+Check the result in your target viewer, especially for strong folds and
+long recordings. Some viewers limit the number of morph targets.
+
+One recording admits up to 16 fabric parts, 1,441 poses and 1.6 million
+vertex samples across all parts. Expanded animation weights are limited
+to 4,194,304 scalars across visible parts, even for sparse data. Shorten
+the shot or simplify the grids if needed. Keep the simulation to change
+the wind, pins or timing and record again.
 
 ## Importers that recalculate tangents
 

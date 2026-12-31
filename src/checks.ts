@@ -3,6 +3,17 @@ import type { Vec3 } from './types.ts';
 export function check(value: unknown, detail: string): asserts value {
     if (!value) throw new Error('Invalid simulation ' + detail);
 }
+
+/** Call only with dictionary IDs that have passed id(). Preserve the original
+ * validation category and avoid wrapping aborts and foreign engine errors. */
+export function failAt(path: string, reason: unknown): never {
+    if (reason instanceof Error) {
+        const message = path + ': ' + reason.message;
+        if (reason.constructor === RangeError) throw new RangeError(message, { cause: reason });
+        if (reason.constructor === Error) throw new Error(message, { cause: reason });
+    }
+    throw reason;
+}
 export function record(value: unknown, detail: string): asserts value is Record<string, unknown> {
     check(
         value &&

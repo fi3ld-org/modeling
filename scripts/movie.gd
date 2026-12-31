@@ -16,6 +16,53 @@ class Recorder extends "res://player.gd":
             step(dt,Vector2.ZERO,0.0,false,false)
         steps+=1
 
+# Only the main thread touches the scene and viewport. Each encoder owns an
+# independent readback and destination until its task has been joined.
+class FrameQueue extends RefCounted:
+    class Encoder extends RefCounted:
+        var task:int
+        var status:=FAILED
+
+        func write(image:Image,index:int)->void:
+            var path:="res://frame-%06d.png"%index
+            if not FileAccess.file_exists(path):
+                status=image.save_png(path)
+
+    var pending:Array[Encoder]=[]
+    var capacity:int
+
+    func _init(size:Vector2i)->void:
+        # Keep at most one 4K frame's worth of pixels in flight.
+        var budget:=floori(4096.0*2160.0/(size.x*size.y))
+        capacity=clampi(OS.get_processor_count()-1,1,mini(5,budget))
+
+    func join_first()->bool:
+        var encoder:Encoder=pending.pop_front()
+        return WorkerThreadPool.wait_for_task_completion(encoder.task)==OK and encoder.status==OK
+
+    # Release the oldest task before reading the next image from the GPU.
+    func reserve()->bool:
+        return pending.size()<capacity or join_first()
+
+    func submit(image:Image,index:int)->bool:
+        if pending.size()>=capacity:return false
+        var encoder:=Encoder.new()
+        if capacity==1:
+            encoder.write(image,index)
+            return encoder.status==OK
+        # This is the dedicated offline recorder. Let its bounded jobs use
+        # the full worker pool instead of the low-priority subset.
+        encoder.task=WorkerThreadPool.add_task(encoder.write.bind(image,index),true)
+        pending.append(encoder)
+        return true
+
+    func flush()->bool:
+        var ok:=true
+        while not pending.is_empty():
+            if not join_first():ok=false
+        return ok
+
+var output:FrameQueue
 var stage:=Recorder.new()
 var screen:=SubViewport.new()
 var film:=Camera3D.new()
@@ -37,6 +84,7 @@ func _initialize()->void:
         root.transparent_bg=true
     screen.own_world_3d=true
     screen.size=Vector2i(config.width,config.height)
+    if not config.trace:output=FrameQueue.new(screen.size)
     screen.msaa_3d=root.msaa_3d
     screen.render_target_update_mode=SubViewport.UPDATE_DISABLED
     root.add_child(screen)
@@ -81,18 +129,27 @@ func collect(frame:Dictionary)->bool:
     if frame.tick!=stage.steps or frame.scene!=stage.scene_id:
         push_error("The movie viewport missed a physics tick")
         return false
+    if not output.reserve():
+        push_error("Could not save a new PNG frame")
+        return false
     var image:=screen.get_texture().get_image()
     if not image or image.is_empty() or image.get_size()!=screen.size:
         push_error("The movie viewport did not render at the requested size")
         return false
-    var path:="res://frame-%06d.png"%frames.size()
-    if FileAccess.file_exists(path) or image.save_png(path)!=OK:
+    if not output.submit(image,frames.size()):
         push_error("Could not save a new PNG frame")
         return false
     frames.append(frame)
     return true
 
+# A missed tick or an early quit also needs to join every pending task.
+func _finalize()->void:
+    if output and not output.flush():push_error("Could not save a new PNG frame")
+
 func finish()->void:
+    if output and not output.flush():
+        push_error("Could not save a new PNG frame")
+        return
     var stream:=FileAccess.open("res://movie-result.json",FileAccess.WRITE)
     if not stream:
         push_error("Cannot write the movie manifest")

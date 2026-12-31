@@ -6,6 +6,8 @@ import { parseArgs } from 'node:util';
 import { example, labs } from '../examples/index.ts';
 import { stagePlayer } from './player.mjs';
 import { traceTake } from './trace.mjs';
+import { captureCloth } from './clothFrames.mjs';
+import { MAX_CLOTH_FRAMES } from '../src/gltf/clothLimits.ts';
 import { compileProject, exportGlb, inspectMesh, packProject, readProject } from '../src/index.ts';
 
 const { values, positionals } = parseArgs({
@@ -15,6 +17,7 @@ const { values, positionals } = parseArgs({
         glb: { type: 'string' },
         'sample-rate': { type: 'string' },
         'motion-duration': { type: 'string' },
+        'bake-cloth': { type: 'boolean' },
         scene: { type: 'string' },
         take: { type: 'string' },
         trace: { type: 'boolean' },
@@ -34,6 +37,9 @@ if (values.help || positionals.length !== 1) {
         'GLB only: [--sample-rate 1..240] [--motion-duration 0.001..240] Bake timed motion and looping clips from zero for this many seconds (default 120 Hz).'
     );
     console.log(
+        'Add --bake-cloth with --glb and --motion-duration to record fabric with Godot at 60 Hz (1 to 1440 whole ticks).'
+    );
+    console.log(
         'node scripts/scene.mjs <input.simulation> --trace --take id [--every ticks] [--track part/path]'
     );
     process.exit(values.help ? 0 : 1);
@@ -43,6 +49,13 @@ const rate = values['sample-rate'],
     duration = values['motion-duration'];
 if ((rate !== undefined || duration !== undefined) && !values.glb)
     throw new Error('--sample-rate and --motion-duration require --glb');
+if (values['bake-cloth'] && (!values.glb || duration === undefined))
+    throw new Error('--bake-cloth requires --glb and --motion-duration.');
+if (
+    rate !== undefined &&
+    (!Number.isInteger(Number(rate)) || Number(rate) < 1 || Number(rate) > 240)
+)
+    throw new Error('--sample-rate must be an integer from 1 to 240 Hz.');
 if (!values.trace && (values.every !== undefined || values.track !== undefined))
     throw new Error('--every and --track require --trace');
 if (
@@ -62,6 +75,30 @@ if (values.trace) {
     const result = traceTake(project, values.take, Number(values.every ?? 1), values.track);
     console.log(JSON.stringify(result));
 } else run();
+
+function recordCloth(scene) {
+    const ticks = Number(duration) * 60;
+    const last = Math.round(ticks);
+    if (
+        !Number.isFinite(ticks) ||
+        last < 1 ||
+        last >= MAX_CLOTH_FRAMES ||
+        Math.abs(last - ticks) > 1e-8
+    )
+        throw new Error(
+            '--bake-cloth requires a whole number of 60 Hz ticks from 1 to ' +
+                (MAX_CLOTH_FRAMES - 1) +
+                '.'
+        );
+    const frames = captureCloth(project, {
+        scene,
+        ticks: Array.from({ length: last + 1 }, (_, i) => i),
+    });
+    const signs = frames.tracks.reduce((sum, t) => sum + (t.signChanges ?? 0), 0);
+    if (signs)
+        console.warn('glTF keeps rest tangent handedness at ' + signs + ' cloth vertex samples.');
+    return frames;
+}
 
 function run() {
     if (values.take !== undefined) {
@@ -99,6 +136,7 @@ function run() {
         const bytes = exportGlb(project, scene, {
             sampleRate: rate === undefined ? undefined : Number(rate),
             motionDuration: duration === undefined ? undefined : Number(duration),
+            cloth: values['bake-cloth'] ? recordCloth(scene) : undefined,
         });
         writeFileSync(values.glb, bytes, { flag: 'wx' });
     }

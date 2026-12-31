@@ -2,6 +2,7 @@ import {
     check,
     color,
     dictionary,
+    failAt,
     finiteJson,
     id,
     numbers,
@@ -11,7 +12,7 @@ import {
     vector,
     without,
 } from './checks.ts';
-import { estimateMesh } from './geometry/index.ts';
+import { estimateMesh, type Geometry } from './geometry/index.ts';
 import { INK_BUDGET, validateInk, checkTextureSize } from './ink.ts';
 import { validateLevels } from './levels.ts';
 import { validateRig } from './rig.ts';
@@ -435,6 +436,14 @@ export function checkedProject(input: unknown): Project {
     return checkedCompilation(input);
 }
 
+function meshCost(name: string, recipe: Geometry) {
+    try {
+        return estimateMesh(recipe);
+    } catch (reason) {
+        failAt('meshes.' + name, reason);
+    }
+}
+
 /** Internal compiler entry. Public validation always expands independently. */
 export function checkedCompilation(input: unknown, pass?: GeneratorPass): Project {
     finiteJson(input);
@@ -453,7 +462,7 @@ export function checkedCompilation(input: unknown, pass?: GeneratorPass): Projec
     function estimate(name: string) {
         const mesh = reference(name, p.meshes, 'operand');
         check(mesh.kind !== 'solid', 'nested solid');
-        if (!facesById.has(name)) facesById.set(name, estimateMesh(mesh).triangles);
+        if (!facesById.has(name)) facesById.set(name, meshCost(name, mesh).triangles);
         return facesById.get(name)!;
     }
     let vertices = 0,
@@ -466,7 +475,7 @@ export function checkedCompilation(input: unknown, pass?: GeneratorPass): Projec
             // trust an authored recipe by reference, even on an unchanged ID.
             const generated = pass && !Object.hasOwn(source.meshes, name) ? pass : undefined;
             const seen = generated?.previous.meshes.get(m);
-            const cost = seen?.cost ?? estimateMesh(m);
+            const cost = seen?.cost ?? meshCost(name, m);
             generated?.next.meshes.set(m, seen ?? { key: JSON.stringify(m), cost });
             vertexBounds.set(name, cost.vertices);
             facesById.set(name, cost.triangles);

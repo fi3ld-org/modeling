@@ -78,6 +78,11 @@ part. A name already in use in that collection, scene or model, even from
 an earlier operation in the same batch, rejects the batch. Omit the flag for
 an intentional replacement. Check who uses a shared resource first.
 
+Recipe errors in a project identify the mesh, even when it is first
+visited as an operand of a solid. For example, a box 0.109 units thick
+needs a bevel strictly below 0.0545. Correct the named recipe and retry
+the batch against the unchanged source.
+
 Change settings without copying the scene's nodes. For example,
 `{op: "scene", id: "main", value: {environment: {shadows: true}}}` replaces the
 environment. Omitted settings are preserved. Supply `remove: ["environment"]`
@@ -688,6 +693,9 @@ Every reference stays in the document. Rigid bodies, procedural effects, control
 are evaluated in Godot. A GLB preserves the supported scene and keyed animation
 subset. Pass `--motion-duration 10 --sample-rate 120` to the scene CLI for
 [ten seconds of supported procedural animation](src/gltf/README.md#timed-motion).
+For fabric, add [`--bake-cloth`](src/gltf/README.md#recorded-fabric) to a timed
+GLB export and set `GODOT` to a native executable. This records the actual
+player poses, including pinned fabric attached to a moving parent.
 Use the player to check actual collisions, timing and gameplay.
 
 ### Save and replay a take
@@ -719,6 +727,11 @@ the recorded player. Restart with R. A take holds 1 to 512 segments and
 at most 14,400 fixed 1/60 s steps. Each segment has 1 to 600 steps.
 `forward`, `right` and `lift` accept values from −1 to 1. `jump` and `action`
 only fire at the first step of their segment. Store up to 32 takes per file.
+
+For a long continuous movement repeat the axes across segments. For
+example, use `[{steps:600,forward:1,action:true},{steps:408,forward:1}]`
+to advance for 16.8 seconds and act once. Invalid step counts identify the
+exact segment, e.g. `takes.demo.sequence[1].steps` for the second input.
 
 To compare movement across revisions, replay the same inputs with headless
 Godot and read a JSON trace from standard output.
@@ -801,7 +814,13 @@ node scripts/still.mjs camera.simulation studio.png --time 2 --width 960 --heigh
   starts at tick zero, including after `--start SECONDS`. The output range
   excludes its end. At 30 fps the first ten seconds end at tick 598 and
   the next ten start at tick 600. Split a long film on frame boundaries.
-  Use an empty, new directory for each segment. The exporter limits each
+  Use a new directory for each segment. Only the main thread advances the
+  player and reads the viewport. The offline recorder encodes independent
+  images in parallel with [Godot's worker pool](https://docs.godotengine.org/en/stable/classes/class_workerthreadpool.html).
+  It keeps at most five readbacks and at most 4096 × 2160 pixels in flight.
+  At full resolution or with few CPUs it writes one frame at a time.
+  A failed write aborts the export. Every job must succeed before the
+  manifest is written. The exporter limits each
   segment to 1.2 billion pixels, 240 seconds and 60 fps. A `--camera` JSON
   track can reframe a film while keeping the simulation intact. See the
   [camera key format](scripts/movie.mjs) and [sampling rules](scripts/moviePlan.mjs).

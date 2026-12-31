@@ -1,4 +1,4 @@
-import { check } from './checks.ts';
+import { check, failAt } from './checks.ts';
 import { parseProject } from './project.ts';
 import { GeneratorCache, type GeneratorPass } from './generators.ts';
 import { buildMesh, type Mesh } from './geometry/index.ts';
@@ -228,12 +228,17 @@ export class ProjectCompiler {
                           JSON.stringify(recipe.pieces.map((x) => p.meshes[x.mesh]))
                         : (pass.next.meshes.get(recipe)?.key ?? JSON.stringify(recipe));
                 const old = this.meshes.get(name);
-                const base =
-                    old?.key === key
-                        ? old.base
-                        : recipe.kind === 'solid'
-                          ? await booleanMesh(recipe, meshes, options.loadSolids)
-                          : buildMesh(recipe);
+                let base: Mesh;
+                try {
+                    base =
+                        old?.key === key
+                            ? old.base
+                            : recipe.kind === 'solid'
+                              ? await booleanMesh(recipe, meshes, options.loadSolids)
+                              : buildMesh(recipe);
+                } catch (reason) {
+                    failAt('meshes.' + name, reason);
+                }
                 options.signal?.throwIfAborted();
                 total += base.positions.length / 3;
                 check(total <= 350000, 'vertex count');

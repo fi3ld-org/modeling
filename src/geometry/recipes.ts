@@ -133,10 +133,11 @@ export function planShape(recipe: Geometry): Plan {
             tuple(size, 3);
             size.forEach(positive);
             if (bevel !== 0) positive(bevel);
-            requireValue(
-                2 * bevel < Math.min(...size),
-                'Bevel must leave a flat area on each face'
-            );
+            const limit = Math.min(...size) / 2;
+            if (bevel >= limit)
+                throw new RangeError(
+                    `Bevel must leave a flat area on each face. Got ${bevel}, expected 0 <= bevel < ${limit}.`
+                );
             count(segments);
             const n = bevel ? 2 * segments + 1 : segments;
             return { estimate: gridSize(n, n, 6), create: () => box(size, bevel, segments) };

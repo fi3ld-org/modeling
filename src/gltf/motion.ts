@@ -2,6 +2,7 @@ import { check } from '../checks.ts';
 import type { BuiltPart, Channel, CompiledProject, Stage } from '../compile.ts';
 import type { Motion, Vec3 } from '../types.ts';
 import { motionKeys, type Wave } from './motionKeys.ts';
+import type { ClothWriter } from './cloth.ts';
 
 // Geometry.create installs a Basis. Node3D reads its YXZ Euler decomposition
 // once when binding motion. An authored rotation channel instead sets Euler
@@ -28,7 +29,8 @@ export function bakeMotion(
     ids: Map<string, number>,
     materials: CompiledProject['materials'],
     duration: number,
-    rate: number
+    rate: number,
+    cloth?: ClothWriter
 ): Stage {
     check(!stage.game, 'glTF motion cannot bake a game controller');
     check(!Object.keys(stage.cues ?? {}).length, 'glTF motion cannot bake cues');
@@ -80,8 +82,12 @@ export function bakeMotion(
         if (!ids.has(node.id)) continue;
         check(!node.aim && !node.ik, 'glTF motion cannot bake aim or IK on ' + node.id);
         check(
-            !node.fabric && (!node.body || node.body.kind === 'static'),
-            'glTF motion cannot bake fabric or physics on ' + node.id
+            (!node.fabric || cloth?.has(node.id)) && (!node.body || node.body.kind === 'static'),
+            'glTF motion cannot bake fabric or physics on ' +
+                node.id +
+                (node.fabric && !cloth?.has(node.id)
+                    ? '. Supply recorded cloth or use --bake-cloth with Godot.'
+                    : '')
         );
         check(
             !node.material || !materials[node.material].water,

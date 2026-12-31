@@ -111,6 +111,32 @@ export class Binary {
         return this.accessors.push({ bufferView, componentType, type, count, ...range }) - 1;
     }
 
+    // A frame per target gives an identity matrix: row i mixes only target i.
+    // A sparse SCALAR accessor stores that diagonal in O(n) bytes and can be
+    // shared by every full-rate cloth track in the same animation.
+    identityWeights(frames: number) {
+        const offsets = new Uint8Array(frames * 4);
+        const values = new Uint8Array(frames * 4);
+        const indexView = new DataView(offsets.buffer);
+        const weightView = new DataView(values.buffer);
+        for (let i = 0; i < frames; i++) {
+            indexView.setUint32(i * 4, i * (frames + 1), true);
+            weightView.setFloat32(i * 4, 1, true);
+        }
+        return (
+            this.accessors.push({
+                componentType: FLOAT,
+                type: 'SCALAR',
+                count: frames * frames,
+                sparse: {
+                    count: frames,
+                    indices: { bufferView: this.add(offsets), componentType: UINT },
+                    values: { bufferView: this.add(values) },
+                },
+            }) - 1
+        );
+    }
+
     glb(scene: object) {
         const json = text.encode(
             JSON.stringify({

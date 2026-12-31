@@ -6,6 +6,7 @@ import { bounds } from './geometry/math.ts';
 import { Binary, VERTEX, INDEX, png, present } from './gltf/binary.ts';
 import { animation, quaternion, lookAt } from './gltf/animation.ts';
 import { cameraMotion } from './gltf/camera.ts';
+import { clothWriter, type ClothFrames, type ClothDraw } from './gltf/cloth.ts';
 import { bakeMotion } from './gltf/motion.ts';
 import { skinAttributes, skinBindings } from './gltf/skin.ts';
 import { shapeTargets, type ShapeNode } from './gltf/shapes.ts';
@@ -82,14 +83,15 @@ type Node = {
  * By default, includes one pass of keyed transforms, camera motion and shape weights.
  * Set sampleRate (1–240 Hz) to bake curves for importers that change cubic tangents.
  * Set motionDuration (0.001–240 s) to sample timed motion and looped clips together
- * from time zero. This mode defaults to 120 Hz and rejects live simulation dependencies.
+ * from time zero. This mode defaults to 120 Hz. Optional recorded cloth
+ * follows the same clock. Other live simulation dependencies are rejected.
  */
 export function exportGlb(
     project: CompiledProject,
     scene: string = project.entry,
-    options: { sampleRate?: number; motionDuration?: number } = {}
+    options: { sampleRate?: number; motionDuration?: number; cloth?: ClothFrames } = {}
 ): Uint8Array {
-    only(options, 'sampleRate motionDuration', 'glTF options');
+    only(options, 'sampleRate motionDuration cloth', 'glTF options');
     const { sampleRate, motionDuration } = options;
     if (motionDuration !== undefined)
         check(
@@ -110,6 +112,10 @@ export function exportGlb(
     check(typeof scene === 'string' && Object.hasOwn(project.scenes, scene), 'export scene');
     const stage = project.scenes[scene],
         bin = new Binary();
+    const cloth =
+        options.cloth === undefined
+            ? undefined
+            : clothWriter(stage, project.meshes, options.cloth, motionDuration, bin);
     const meshes: object[] = [],
         materials: object[] = [],
         images: object[] = [],
@@ -155,10 +161,16 @@ export function exportGlb(
         return id;
     }
 
-    function mesh(name: string, style?: string, jointCount = 0, targetNames?: string[]) {
+    function mesh(
+        name: string,
+        style?: string,
+        jointCount = 0,
+        targetNames?: string[],
+        fabric?: ClothDraw
+    ) {
         const variant = name + '/' + jointCount;
         const key = variant + '/' + (style ?? '') + '/' + (targetNames?.join(',') ?? '');
-        const found = meshIds.get(key);
+        const found = fabric ? undefined : meshIds.get(key);
         if (found !== undefined) return found;
         let primitive = buffers.get(name);
         if (!primitive) {
@@ -183,14 +195,15 @@ export function exportGlb(
             }
             primitive = { ...primitive, attributes: { ...primitive.attributes, ...skin } };
         }
-        const targets = targetNames?.map((t) => target(name, t));
+        const targets = fabric?.targets ?? targetNames?.map((t) => target(name, t));
+        const names = fabric?.names ?? targetNames;
         const id =
             meshes.push({
                 name,
                 primitives: [{ ...primitive, material: material(style), targets }],
-                extras: targetNames ? { targetNames } : undefined,
+                extras: names ? { targetNames: names } : undefined,
             }) - 1;
-        meshIds.set(key, id);
+        if (!fabric) meshIds.set(key, id);
         return id;
     }
 
@@ -203,8 +216,10 @@ export function exportGlb(
         const { mesh: name, joints, material, morph } = part;
         check(name, 'glTF draw mesh');
         const node = nodes[index];
-        node.mesh = mesh(name, material, joints?.length, morph?.targets);
-        if (morph) {
+        const fabric = cloth?.draw(part.id, project.meshes[name], index);
+        node.mesh = mesh(name, material, joints?.length, morph?.targets, fabric);
+        if (fabric) node.weights = fabric.initial;
+        else if (morph) {
             node.weights = morph.weights ?? morph.targets.map(() => 0);
             shapeNodes.set(part.id, { node: index, count: morph.targets.length });
         }
@@ -258,7 +273,7 @@ export function exportGlb(
     const timeline =
         motionDuration === undefined
             ? stage
-            : bakeMotion(stage, ids, project.materials, motionDuration, sampleRate ?? 120);
+            : bakeMotion(stage, ids, project.materials, motionDuration, sampleRate ?? 120, cloth);
     const view = cameraMotion(timeline);
     ids.set('camera', nodes.length);
     roots.push(
@@ -295,6 +310,6 @@ export function exportGlb(
         cameras: [projection],
         extensionsUsed: [...used],
         extensions: { KHR_lights_punctual: { lights } },
-        animations: animation(timeline, ids, shapeNodes, bin, view.samples, sampleRate),
+        animations: animation(timeline, ids, shapeNodes, bin, view.samples, sampleRate, cloth),
     });
 }

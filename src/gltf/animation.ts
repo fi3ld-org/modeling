@@ -4,6 +4,7 @@ import type { Vec3 } from '../types.ts';
 import type { Binary } from './binary.ts';
 import type { ShapeNode } from './shapes.ts';
 import type { CameraSamples } from './camera.ts';
+import type { ClothWriter } from './cloth.ts';
 
 /** From Godot's YXZ Euler transform to a glTF quaternion in XYZW order. */
 export function quaternion([x, y, z]: Vec3) {
@@ -192,7 +193,8 @@ export function animation(
     shapeNodes: Map<string, ShapeNode>,
     bin: Binary,
     camera?: CameraSamples,
-    sampleRate?: number
+    sampleRate?: number,
+    cloth?: ClothWriter
 ) {
     const channels: object[] = [],
         samplers: object[] = [];
@@ -276,5 +278,6 @@ export function animation(
         const sampler = sample(camera.times, camera.values, 'VEC4', camera.interpolation);
         channels.push({ sampler, target: { node: ids.get('camera'), path: 'rotation' } });
     }
+    cloth?.animate(samplers, channels);
     return channels.length ? [{ channels, samplers }] : undefined;
 }

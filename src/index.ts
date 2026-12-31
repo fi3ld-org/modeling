@@ -73,3 +73,4 @@ export {
 } from './controlCage.ts';
 export type { SolidEngine } from './solid.ts';
 export { exportGlb } from './gltf.ts';
+export type { ClothFrames, ClothTrack } from './gltf/cloth.ts';
