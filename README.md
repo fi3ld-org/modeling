@@ -125,6 +125,37 @@ the target independently and leave link lengths and driven rotations to
 the solver. Reference unique names in one model or scene. Repeating the
 whole model gives each copy an independent mechanism.
 
+To bend a surface, define [skin weights](src/skin/README.md) once per mesh.
+List joint names in anchor order on each part that should deform. For example,
+the following model gives the tip of a sail a pivot along its length.
+
+```ts
+const sail = {
+    nodes: {
+        cloth: { mesh: 'sheet', joints: ['mast', 'tip'] },
+        mast: { parent: 'cloth' },
+        tip: { parent: 'mast', position: [1, 0, 0] },
+    },
+};
+const anchorEdit = {
+    op: 'skin', id: 'sheet',
+    value: { bones: [
+        { start: [0, 0, 0], end: [0.8, 0, 0], radius: 0.6 },
+        { start: [1.2, 0, 0], end: [2, 0, 0], radius: 0.6 },
+    ] },
+};
+```
+
+Attach the first joint under the mesh or beside a stationary mesh. Each
+remaining joint descends from the first. Keep scales uniform and constant,
+and keep physics bodies off the skin and joints. Animate the joints with
+tracks, motion or constraints. A part without `joints` stays rigid. To adjust
+the weights after binding, use an edit like
+`{op: 'paint', id: 'sheet', vertices: [3, 5], weights: [[0, 1], [1, 3]]}`.
+Omit `weights` to restore automatic binding at those points. Remove the part
+references and the binding with `removeSkin` in one batch. The [GLB exporter](src/gltf/README.md)
+keeps skins and keyed transforms. Verify procedural motion in Godot.
+
 Motion on player descendants can follow movement. For a walking cycle,
 use `{property: 'rotation', wave: 'sin', driver: 'stride', period: 1.8, amount: [0.4,0,0]}`.
 The period and delay use distance traveled. The stride fades at rest.

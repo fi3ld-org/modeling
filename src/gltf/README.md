@@ -34,17 +34,33 @@ const bytes = exportGlb(compiled, 'main');
   segments per interval. Add intermediate source keys for very fast turns. Repeated models
   reuse animation samplers. Looping and independent clock rates belong to the player.
 
+## Skinned meshes
+
+A part with `joints` exports a [glTF skin](https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html#skins)
+in the order of its joint names. Each vertex carries up to four influences. `JOINTS_0` stores
+local indices as unsigned bytes and `WEIGHTS_0` stores normalized float32 weights. Rigid
+copies of the same mesh share the base geometry and omit both attributes.
+
+The authored node transforms define the bind pose, even when the first keyframe changes it.
+Each instance refers to its own joint nodes. Repeated instances share identical inverse bind
+matrices. The original part remains a pivot for its children and animation. A separate scene
+root named `<part>#skin` draws its mesh because glTF derives the pose from the joints alone.
+With a sibling skeleton and no attachments the pivot can produce an informational empty-node
+notice. The pivot preserves the part's name and local transform.
+
 The exporter uses the original full-resolution mesh. Keep the editable project
-for detail requests, geometry recipes, hidden objects, physics, camera tracks,
+for detail requests, geometry recipes, weight painting and envelopes, hidden objects, physics, camera tracks,
 controller and event logic, procedural motion, aiming and inverse kinematics,
 animated water and atmosphere. These behaviors are outside this export.
 The file embeds no scripts, file paths or external references.
 
 ## Verification
 
-Run the [binary and animation tests](../../tests/gltf.test.mjs) with
-`node --test tests/gltf.test.mjs` from the package root. They use built-in Node modules to
+Run the [binary and animation tests](../../tests/gltf.test.mjs) and
+[skin tests](../../tests/gltf-skin.test.mjs) with `node --test tests/gltf*.test.mjs`
+from the package root. They use built-in Node modules to
 inspect chunk alignment, index widths, winding, sampler reuse, materials and CRC-checked PNGs.
+The skin tests reconstruct vertex positions from the binary at rest and in the first pose.
 
 For an independent check, run the [Khronos glTF Validator](https://github.com/KhronosGroup/glTF-Validator)
 on a generated file. The optional validator package can also consume bytes in memory, without

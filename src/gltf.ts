@@ -1,10 +1,11 @@
 import { check } from './checks.ts';
-import type { CompiledProject } from './compile.ts';
+import type { BuiltPart, CompiledProject } from './compile.ts';
 import type { Material, Vec3 } from './types.ts';
 import { bounds } from './geometry/math.ts';
 
 import { Binary, VERTEX, INDEX, png, present } from './gltf/binary.ts';
 import { animation, quaternion, lookAt } from './gltf/animation.ts';
+import { skinAttributes, skinBindings } from './gltf/skin.ts';
 
 function linear(hex: string) {
     return [1, 3, 5].map((i) => {
@@ -48,6 +49,7 @@ function materialData(m: Material, texture: number | undefined) {
 type Node = {
     name: string;
     mesh?: number;
+    skin?: number;
     children?: number[];
     camera?: number;
     translation?: Vec3;
@@ -75,7 +77,8 @@ export function exportGlb(project: CompiledProject, scene: string = project.entr
     const materialIds = new Map<string, number>(),
         textureIds = new Map<string, number>(),
         meshIds = new Map<string, number>();
-    const buffers = new Map<string, object>();
+    const buffers = new Map<string, { attributes: Record<string, number>; indices: number }>();
+    const influences = new Map<string, ReturnType<typeof skinAttributes>>();
 
     function material(name?: string) {
         const key = name ?? '';
@@ -101,8 +104,9 @@ export function exportGlb(project: CompiledProject, scene: string = project.entr
         return id;
     }
 
-    function mesh(name: string, style?: string) {
-        const key = name + '/' + (style ?? '');
+    function mesh(name: string, style?: string, jointCount = 0) {
+        const variant = name + '/' + jointCount;
+        const key = variant + '/' + (style ?? '');
         const found = meshIds.get(key);
         if (found !== undefined) return found;
         let primitive = buffers.get(name);
@@ -119,6 +123,14 @@ export function exportGlb(project: CompiledProject, scene: string = project.entr
             };
             buffers.set(name, primitive);
         }
+        if (jointCount) {
+            let skin = influences.get(variant);
+            if (!skin) {
+                skin = skinAttributes(project.meshes[name], jointCount, bin);
+                influences.set(variant, skin);
+            }
+            primitive = { ...primitive, attributes: { ...primitive.attributes, ...skin } };
+        }
         const id =
             meshes.push({ name, primitives: [{ ...primitive, material: material(style) }] }) - 1;
         meshIds.set(key, id);
@@ -127,6 +139,8 @@ export function exportGlb(project: CompiledProject, scene: string = project.entr
 
     const nodes: Node[] = [],
         roots: number[] = [],
+        skins: object[] = [],
+        pending: BuiltPart[] = [],
         ids = new Map<string, number>();
     for (const part of stage.nodes) {
         const parent = part.parent ? ids.get(part.parent) : undefined;
@@ -136,8 +150,9 @@ export function exportGlb(project: CompiledProject, scene: string = project.entr
             translation: part.position,
             rotation: part.rotation ? quaternion(part.rotation) : undefined,
             scale: part.scale,
-            mesh: part.mesh ? mesh(part.mesh, part.material) : undefined,
         };
+        if (part.joints) pending.push(part);
+        else if (part.mesh) node.mesh = mesh(part.mesh, part.material);
         if (part.light) {
             const { color, range, energy } = part.light;
             const light =
@@ -148,6 +163,18 @@ export function exportGlb(project: CompiledProject, scene: string = project.entr
         ids.set(part.id, index);
         if (parent === undefined) roots.push(index);
         else (nodes[parent].children ??= []).push(index);
+    }
+    if (pending.length) {
+        // Joints can appear after the mesh. Keep its original pivot, children
+        // and animation channels, but draw on an untransformed scene root:
+        // glTF applies only the joint hierarchy to skinned geometry.
+        const bind = skinBindings(stage.nodes, ids, bin);
+        for (const piece of pending) {
+            check(piece.mesh && piece.joints, 'glTF skin mesh');
+            const skin = skins.push(bind(piece, piece.joints)) - 1;
+            const index = mesh(piece.mesh, piece.material, piece.joints.length);
+            roots.push(nodes.push({ name: piece.id + '#skin', mesh: index, skin }) - 1);
+        }
     }
     const { camera, environment } = stage;
     const half = (camera.orthographic ?? 0) / 2;
@@ -187,6 +214,7 @@ export function exportGlb(project: CompiledProject, scene: string = project.entr
         scenes: [{ name: scene, nodes: roots }],
         nodes,
         meshes: present(meshes),
+        skins: present(skins),
         materials: present(materials),
         images: present(images),
         textures: present(textures),

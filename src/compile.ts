@@ -6,11 +6,16 @@ import { randomSource, texturePixels } from './texture.ts';
 import type { Clip, Model, Part, Project, Repeat, Scene, Track, Transform, Vec3 } from './types.ts';
 import { MAX_EXTRA_TRIANGLES, validateProject } from './validate.ts';
 import { generateLevels, type MeshLevel, type SkippedLevel } from './levels.ts';
+import { bindSkin, type SkinWeights } from './skin.ts';
 
 export type Channel = Track & Pick<Clip, 'duration' | 'loop'>;
 export type BuiltPart = Part & { id: string; phaseIndex?: number };
 export type Stage = Omit<Scene, 'nodes' | 'clips'> & { nodes: BuiltPart[]; channels: Channel[] };
-export type CompiledMesh = Mesh & { levels?: MeshLevel[]; skippedLevels?: SkippedLevel[] };
+export type CompiledMesh = Mesh & {
+    levels?: MeshLevel[];
+    skippedLevels?: SkippedLevel[];
+    skin?: SkinWeights;
+};
 export type CompiledProject = {
     meshes: Record<string, CompiledMesh>;
     materials: Project['materials'];
@@ -55,6 +60,8 @@ function stage(p: Project, s: Scene, meshes: Record<string, Mesh>): Stage {
     const nodes: BuiltPart[] = [];
     const channels: Channel[] = [];
     let faces = 0,
+        jointCount = 0,
+        skinVertices = 0,
         keys = 0;
     function instantiate(model: Model, root: string, inherited: number, depth: number) {
         check(depth < 13 && nodes.length <= 8192, 'instance depth or count');
@@ -71,12 +78,18 @@ function stage(p: Project, s: Scene, meshes: Record<string, Mesh>): Stage {
             for (const [i, t] of instances.entries()) {
                 const id = prefix + key + (repeat ? '@' + i : '');
                 if (n.mesh) faces += meshes[n.mesh].indices.length / 3;
+                if (n.joints && n.mesh) {
+                    jointCount += n.joints.length;
+                    skinVertices += meshes[n.mesh].positions.length / 3;
+                    check(jointCount <= 4096 && skinVertices <= 350000, 'animated mesh budget');
+                }
                 check(faces <= 2500000 && nodes.length < 8192, 'expanded geometry');
                 const phaseIndex = repeat ? i : inherited;
                 nodes.push({
                     ...n,
                     ...t,
                     id,
+                    ...(n.joints && { joints: n.joints.map((name) => prefix + name) }),
                     ...(n.aim && { aim: { ...n.aim, target: prefix + n.aim.target } }),
                     ...(n.ik && {
                         ik: {
@@ -138,6 +151,7 @@ export class ProjectCompiler {
         const next = new Map<string, GeometryResource>(),
             maps = new Map<string, Resource<ReturnType<typeof texturePixels>>>();
         let total = 0,
+            pairs = 0,
             extra = 0;
         for (const solid of [false, true])
             for (const [name, recipe] of Object.entries(p.meshes)) {
@@ -158,9 +172,19 @@ export class ProjectCompiler {
                 total += base.positions.length / 3;
                 check(total <= 350000, 'vertex count');
                 const settings = p.levels?.[name];
-                const quality = settings && JSON.stringify(settings);
+                const binding = p.skins?.[name];
+                const quality = binding
+                    ? JSON.stringify(binding)
+                    : settings && JSON.stringify(settings);
                 let value: CompiledMesh = base;
-                if (settings) {
+                if (binding) {
+                    pairs += (base.positions.length / 3) * binding.bones.length;
+                    check(pairs <= 8_000_000, 'skin envelope budget');
+                    value =
+                        old?.base === base && old.quality === quality
+                            ? old.value
+                            : { ...base, skin: bindSkin(base, binding) };
+                } else if (settings) {
                     extra += (base.indices.length / 3) * settings.length;
                     check(extra <= MAX_EXTRA_TRIANGLES, 'detail triangle budget');
                     if (old?.base === base && old.quality === quality) value = old.value;

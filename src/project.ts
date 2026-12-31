@@ -1,6 +1,7 @@
 import { check, finiteJson, id, only, reference, transform } from './checks.ts';
 import type { Collection, Edit, Project } from './types.ts';
 import { validateProject } from './validate.ts';
+import { validateSkin } from './skin.ts';
 
 export function emptyProject(): Project {
     return {
@@ -80,7 +81,50 @@ export function editProject(project: Project, edits: readonly Edit[]): Project {
                         delete next.levels[step.id];
                         if (!Object.keys(next.levels).length) delete next.levels;
                     }
+                    if (step.collection === 'meshes' && next.skins) {
+                        delete next.skins[step.id];
+                        if (!Object.keys(next.skins).length) delete next.skins;
+                    }
                 }
+                break;
+            }
+            case 'skin':
+                only(step, 'op id value', 'skin edit');
+                (next.skins ??= {})[step.id] = step.value;
+                break;
+            case 'removeSkin':
+                only(step, 'op id', 'skin removal');
+                check(next.skins && Object.hasOwn(next.skins, step.id), 'missing skin');
+                delete next.skins[step.id];
+                if (!Object.keys(next.skins).length) delete next.skins;
+                break;
+            case 'paint': {
+                only(step, 'op id vertices weights', 'skin paint');
+                const binding = next.skins?.[step.id];
+                check(binding, 'missing skin');
+                validateSkin(binding);
+                check(
+                    Array.isArray(step.vertices) &&
+                        step.vertices.length > 0 &&
+                        step.vertices.length <= 256,
+                    'paint selection'
+                );
+                const selected = new Set(step.vertices);
+                check(
+                    selected.size === step.vertices.length &&
+                        step.vertices.every((v) => Number.isSafeInteger(v) && v >= 0 && v < 350000),
+                    'paint vertex'
+                );
+                const paint = (binding.paint ?? [])
+                    .map((stroke) => ({
+                        ...stroke,
+                        vertices: stroke.vertices.filter((v) => !selected.has(v)),
+                    }))
+                    .filter((stroke) => stroke.vertices.length);
+                if (step.weights !== undefined)
+                    paint.push({ vertices: step.vertices, weights: step.weights });
+                if (paint.length) binding.paint = paint;
+                else delete binding.paint;
                 break;
             }
             case 'levels':

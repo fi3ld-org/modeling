@@ -53,7 +53,7 @@ static func pose(stage,keys:Array)->Dictionary:
         if not stage.spec.has(key):
             points.append(null)
             continue
-        var item:=Observation.info(stage,key)
+        var item:=Observation.info(stage,key,false)
         var point:={"position":item.position,"visible":item.visible,"inFrame":item.centerInFrustum}
         if item.has("pixel"):
             point.uv=[item.pixel[0]/viewport.x,item.pixel[1]/viewport.y]

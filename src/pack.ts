@@ -22,6 +22,7 @@ export function packedMesh(m: CompiledMesh) {
         normals: base64(new Float32Array(m.normals)),
         uv: base64(new Float32Array(m.uvs)),
         indices: clockwise(m.indices),
+        ...(m.skin && { skin: { bones: base64(m.skin.bones), weights: base64(m.skin.weights) } }),
         ...(m.levels?.length && {
             levels: m.levels.map(({ threshold, indices }) => ({
                 threshold,

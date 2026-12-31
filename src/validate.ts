@@ -13,6 +13,7 @@ import {
 import { estimateMesh } from './geometry/index.ts';
 import { validateLevels } from './levels.ts';
 import { validateRig } from './rig.ts';
+import { validateSkin } from './skin.ts';
 import type {
     Body,
     Camera,
@@ -137,7 +138,7 @@ function repeat(r: Repeat) {
 function part(n: Part, p: Project) {
     only(
         n,
-        'position rotation scale parent mesh material model repeat body motion light hidden aim ik',
+        'position rotation scale parent mesh material model repeat body motion light hidden aim ik joints',
         'part'
     );
     transform(n);
@@ -145,6 +146,20 @@ function part(n: Part, p: Project) {
     if (n.mesh !== undefined) reference(n.mesh, p.meshes, 'mesh');
     if (n.material !== undefined) reference(n.material, p.materials, 'material');
     if (n.model !== undefined) reference(n.model, p.models, 'model');
+    if (n.joints !== undefined) {
+        check(
+            n.mesh && !n.repeat && !n.body && !n.model,
+            'skin needs a single mesh without a body'
+        );
+        const binding = p.skins?.[n.mesh];
+        check(
+            binding && Array.isArray(n.joints) && n.joints.length === binding.bones.length,
+            'skin joint count'
+        );
+        check(new Set(n.joints).size === n.joints.length, 'duplicate skin joint');
+        n.joints.forEach(id);
+        check(!n.material || !p.materials[n.material].water, 'water cannot be skinned');
+    }
     if (n.body !== undefined) {
         body(n.body);
         if (n.body.shape === 'convex') check(n.mesh, 'convex mesh');
@@ -350,7 +365,7 @@ export function validateProject(input: unknown): asserts input is Project {
     finiteJson(input);
     only(
         input,
-        'format version entry meshes materials textures models clips scenes levels',
+        'format version entry meshes materials textures models clips scenes levels skins',
         'document'
     );
     const p = input as Project;
@@ -358,6 +373,7 @@ export function validateProject(input: unknown): asserts input is Project {
     const meshes = dictionary(p.meshes, 256, 'meshes');
     const facesById = new Map<string, number>();
     const levelBounds = new Map<string, number>();
+    const vertexBounds = new Map<string, number>();
     function estimate(name: string) {
         const mesh = reference(name, p.meshes, 'operand');
         check(mesh.kind !== 'solid', 'nested solid');
@@ -371,6 +387,7 @@ export function validateProject(input: unknown): asserts input is Project {
         check(m && typeof m === 'object', 'mesh');
         if (m.kind !== 'solid') {
             const cost = estimateMesh(m);
+            vertexBounds.set(name, cost.vertices);
             facesById.set(name, cost.triangles);
             levelBounds.set(name, cost.triangles);
             vertices += cost.vertices;
@@ -394,6 +411,7 @@ export function validateProject(input: unknown): asserts input is Project {
             }
             check(inputFaces <= 40000, 'solid operand budget');
             levelBounds.set(name, inputFaces);
+            vertexBounds.set(name, inputFaces);
             triangles += inputFaces;
             vertices += inputFaces;
         }
@@ -407,6 +425,17 @@ export function validateProject(input: unknown): asserts input is Project {
             validateLevels(requests);
             extra += requests.length * levelBounds.get(name)!;
             check(extra <= MAX_EXTRA_TRIANGLES, 'detail triangle budget');
+        }
+    }
+    if (p.skins !== undefined) {
+        let pairs = 0;
+        for (const name of dictionary(p.skins, 256, 'skin settings')) {
+            reference(name, p.meshes, 'skin mesh');
+            check(!p.levels?.[name], 'remove detail levels before binding a skin');
+            const binding = p.skins[name];
+            validateSkin(binding);
+            pairs += vertexBounds.get(name)! * binding.bones.length;
+            check(pairs <= 8_000_000, 'skin envelope budget');
         }
     }
     let texels = 0;
@@ -462,7 +491,8 @@ export function validateProject(input: unknown): asserts input is Project {
     const costs = new Map<string, number[]>();
     const count = (m: Model, depth: number): number[] => {
         check(depth < 13, 'model cycle or depth');
-        const totals = [0, 0, 0, 0, 0, 1];
+        // Additive counts followed by maximum depth across nested models.
+        const totals = [0, 0, 0, 0, 0, 0, 0, 1];
         for (const name of m.clips ?? []) totals[4] += p.clips[name].tracks.length;
         for (const n of Object.values(m.nodes)) {
             const copies = n.repeat?.count ?? 1;
@@ -471,17 +501,27 @@ export function validateProject(input: unknown): asserts input is Project {
                 const mesh = p.meshes[n.mesh];
                 faces = mesh.kind === 'solid' ? 1000 : estimate(n.mesh);
             }
-            const cost = [1, n.light ? 1 : 0, n.body ? 1 : 0, faces, n.motion?.length ?? 0];
+            const cost = [
+                1,
+                n.light ? 1 : 0,
+                n.body ? 1 : 0,
+                faces,
+                n.motion?.length ?? 0,
+                n.joints?.length ?? 0,
+                n.joints && n.mesh ? vertexBounds.get(n.mesh)! : 0,
+            ];
             if (n.model) {
                 const child = costs.get(n.model) ?? count(p.models[n.model], depth + 1);
                 costs.set(n.model, child);
-                for (let i = 0; i < 5; i++) cost[i] += child[i];
-                totals[5] = Math.max(totals[5], 1 + child[5]);
+                for (let i = 0; i < cost.length; i++) cost[i] += child[i];
+                totals[7] = Math.max(totals[7], 1 + child[7]);
             }
-            for (let i = 0; i < 5; i++) totals[i] += copies * cost[i];
+            for (let i = 0; i < cost.length; i++) totals[i] += copies * cost[i];
         }
         check(
-            totals[5] <= 13 &&
+            totals[7] <= 13 &&
+                totals[5] <= 4096 &&
+                totals[6] <= 350000 &&
                 totals[0] <= 8192 &&
                 totals[1] <= 32 &&
                 totals[2] <= 512 &&

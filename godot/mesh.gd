@@ -1,5 +1,7 @@
 extends RefCounted
 
+const SkinSurface=preload("res://skin_surface.gd")
+
 static func vec(v: Array) -> Vector3:
     return Vector3(v[0],v[1],v[2])
 
@@ -28,6 +30,7 @@ static func build(data:Dictionary) -> ArrayMesh:
         levels[float(level.threshold)]=Marshalls.base64_to_raw(level.indices).to_int32_array()
     mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arrays,[],levels)
     if not levels.is_empty():mesh.set_meta("levels",levels)
+    if data.has("skin"):mesh.set_meta("skin",SkinSurface.new(arrays,data.skin))
     return mesh
 
 static func collision(n:Dictionary,mesh:Mesh) -> CollisionShape3D:
@@ -158,6 +161,9 @@ static func retained_nodes(stage:Dictionary,animated:Dictionary)->Dictionary:
     for key in animated: keep[key] = true
     if stage.camera.has("follow"): keep[stage.camera.follow] = true
     for n in stage.nodes:
+        if n.has("joints"):
+            keep[n.id]=true
+            for key in n.joints:keep[key]=true
         if n.has("aim"):
             keep[n.id]=true
             keep[n.aim.target]=true

@@ -31,7 +31,11 @@ void fragment(){
 static func array(v:Vector3)->Array:
     return [v.x,v.y,v.z]
 
-static func info(stage,key:String)->Dictionary:
+static func local_bounds(stage,key:String)->AABB:
+    if stage.skins.instances.has(key):return stage.skins.instances[key].bounds()
+    return stage.meshes[stage.spec[key].mesh].get_aabb()
+
+static func info(stage,key:String,include_bounds:=true)->Dictionary:
     var n:Dictionary=stage.spec[key]
     var t:Transform3D=stage.transform_for(key)
     var target=stage.parts.get(key)
@@ -43,8 +47,12 @@ static func info(stage,key:String)->Dictionary:
         var pixel:=camera.unproject_position(p)
         item.pixel=[pixel.x,pixel.y]
     item.visible=target.is_visible_in_tree() if target else stage.parts.get(n.get("parent",""),stage.container).is_visible_in_tree()
-    if n.has("mesh"):
-        var bounds:AABB=t*stage.meshes[n.mesh].get_aabb()
+    if stage.skins.instances.has(key):
+        item.skinned=true
+        item.jointCount=n.joints.size()
+        item.visible=stage.skins.instances[key].visual.is_visible_in_tree()
+    if include_bounds and n.has("mesh"):
+        var bounds:AABB=t*local_bounds(stage,key)
         item.mesh=n.mesh
         item.aabb={"min":array(bounds.position),"max":array(bounds.end)}
         if n.has("material"):item.material=n.material
@@ -85,13 +93,19 @@ static func pick(stage,pixel:Array)->Dictionary:
         var local:=transform.affine_inverse()
         var start:=local*origin
         var ray:=(local.basis*direction).normalized()
-        var mesh:Mesh=stage.meshes[part.mesh]
-        if mesh.get_aabb().grow(0.00001).intersects_ray(start,ray)==null:continue
-        if not stage.pickers.has(part.mesh):
-            stage.pickers[part.mesh]=mesh.generate_triangle_mesh()
-        var picker:TriangleMesh=stage.pickers[part.mesh]
-        if not picker:continue
-        var hit:=picker.intersect_ray(start,ray)
+        var hit:Dictionary
+        var deform=stage.skins.instances.get(key)
+        if deform:
+            if not deform.visual.is_visible_in_tree():continue
+            hit=deform.intersect(start,ray)
+        else:
+            var mesh:Mesh=stage.meshes[part.mesh]
+            if mesh.get_aabb().grow(0.00001).intersects_ray(start,ray)==null:continue
+            if not stage.pickers.has(part.mesh):
+                stage.pickers[part.mesh]=mesh.generate_triangle_mesh()
+            var picker:TriangleMesh=stage.pickers[part.mesh]
+            if not picker:continue
+            hit=picker.intersect_ray(start,ray)
         if hit.is_empty():continue
         var point:Vector3=transform*hit.position
         var distance:=point.distance_to(origin)
@@ -102,6 +116,7 @@ static func pick(stage,pixel:Array)->Dictionary:
         result={"node":key,"mesh":part.mesh,"triangle":hit.face_index,
             "distance":distance,"point":array(point),"normal":array(normal),
             "localPoint":array(hit.position),"localOrigin":array(start),"localDirection":array(ray)}
+        if deform:deform.source_point(hit,result)
     return result
 
 static func snapshot(stage, requested:Array)->Dictionary:
@@ -146,8 +161,8 @@ static func snapshot(stage, requested:Array)->Dictionary:
         var na:Dictionary=stage.spec[requested[0]]
         var nb:Dictionary=stage.spec[requested[1]]
         if na.has("mesh") and nb.has("mesh"):
-            var first:AABB=a*stage.meshes[na.mesh].get_aabb()
-            var second:AABB=b*stage.meshes[nb.mesh].get_aabb()
+            var first:AABB=a*local_bounds(stage,requested[0])
+            var second:AABB=b*local_bounds(stage,requested[1])
             data.boundsIntersect=first.intersects(second)
     return data
 

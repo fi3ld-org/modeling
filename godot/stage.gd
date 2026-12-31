@@ -5,6 +5,7 @@ const Motion=preload("res://motion.gd")
 const Controller=preload("res://controller.gd")
 const Rig=preload("res://rig.gd")
 var rig:=Rig.new()
+var skins=preload("res://skin.gd").new()
 var camera:=Camera3D.new()
 var parts:={}
 var meshes:={}
@@ -157,6 +158,7 @@ func enter(key:String,animate:bool)->void:
             else:motion.append(track)
     for group in groups:draw_batch(group)
     rig.bind(stage.nodes,parts)
+    skins.bind(stage.nodes,parts)
     if stage.has("game"):
         game=Controller.new()
         game.bind(container,stage.game,parts[stage.game.player],gravity)
@@ -192,6 +194,7 @@ func pose(finish:=true)->void:
 func finish_pose()->void:
     Motion.apply(driven,elapsed,started,game)
     rig.solve()
+    skins.solve()
 
 func face(pos:Vector3,target:Vector3)->void:
     if pos.distance_squared_to(target)<0.00001:return

@@ -7,7 +7,8 @@ import type { Model, Project, Scene } from './types.ts';
 export function validateRig(model: Model, project: Project) {
     const { nodes } = model;
     const entries = Object.entries(nodes);
-    if (!entries.some(([, n]) => n.aim !== undefined || n.ik !== undefined || n.model)) return;
+    if (!entries.some(([, n]) => n.aim !== undefined || n.ik !== undefined || n.model || n.joints))
+        return;
 
     const animation = new Set<string>();
     for (const clip of model.clips ?? [])
@@ -92,7 +93,7 @@ export function validateRig(model: Model, project: Project) {
         summaries.set(child, flags);
         for (const item of Object.values(child.nodes)) {
             const nested = item.model ? summary(project.models[item.model]) : undefined;
-            flags.rig ||= !!(item.aim || item.ik || nested?.rig);
+            flags.rig ||= !!(item.aim || item.ik || item.joints || nested?.rig);
             flags.body ||= !!(item.body || nested?.body);
             if (flags.rig && flags.body) break;
         }
@@ -102,7 +103,39 @@ export function validateRig(model: Model, project: Project) {
     for (const [name, part] of entries) {
         const child = part.model ? summary(project.models[part.model]) : undefined;
         if (child?.rig) conformal(name);
-        if (controls.has(name) || child?.rig)
+        if (part.joints) {
+            // A joint may exist only to influence the skin. Invisible leaves
+            // are omitted by the GLB exporter, so keep its chain explicit.
+            conformal(name);
+            const first = part.joints[0];
+            const root = single(first);
+            check(
+                first !== name && (root.parent === name || root.parent === part.parent),
+                'skin root must be a child or sibling'
+            );
+            if (root.parent !== name)
+                check(
+                    !animation.has(name + '.position') &&
+                        !animation.has(name + '.rotation') &&
+                        !writers.has(name) &&
+                        game?.player !== name,
+                    'a separately animated skin must parent its root joint'
+                );
+            for (const joint of part.joints) {
+                for (let at = joint; ; ) {
+                    const bone = single(at);
+                    check(
+                        !bone.hidden && !bone.body && at !== name,
+                        'skin joint must be visible and body-free'
+                    );
+                    conformal(at);
+                    if (at === first) break;
+                    check(bone.parent, 'skin joints need one root');
+                    at = bone.parent;
+                }
+            }
+        }
+        if (controls.has(name) || child?.rig || part.joints)
             for (let at = part.parent; at; at = nodes[at].parent) conformal(at);
         if (writers.size && (part.body || child?.body))
             for (let at: string | undefined = name; at; at = nodes[at].parent)

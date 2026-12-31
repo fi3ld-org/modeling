@@ -1,5 +1,6 @@
 import type { Geometry, Modifier, Point3 } from './geometry/types.ts';
 import type { LevelRequest } from './levels.ts';
+import type { SkinBinding } from './skin.ts';
 
 export type Vec3 = Point3;
 export type Transform = { position?: Vec3; rotation?: Vec3; scale?: Vec3 };
@@ -80,6 +81,8 @@ export type Part = Transform & {
     motion?: Motion[];
     aim?: { target: string; yawOnly?: boolean };
     ik?: { joint: string; tip: string; target: string; pole: string };
+    /** One local node per influence, in the order of the mesh's binding. */
+    joints?: string[];
     light?: { color: string; energy: number; range: number };
     hidden?: boolean;
 };
@@ -149,13 +152,17 @@ export type Project = {
     entry: string;
     meshes: Record<string, Geometry | Solid>;
     levels?: Record<string, LevelRequest[]>;
+    skins?: Record<string, SkinBinding>;
     materials: Record<string, Material>;
     textures: Record<string, Texture>;
     models: Record<string, Model>;
     clips: Record<string, Clip>;
     scenes: Record<string, Scene>;
 };
-export type Collection = Exclude<keyof Project, 'format' | 'version' | 'entry' | 'levels'>;
+export type Collection = Exclude<
+    keyof Project,
+    'format' | 'version' | 'entry' | 'levels' | 'skins'
+>;
 type SceneSettings = Omit<Scene, 'nodes'>;
 export type Edit =
     | { op: 'put' | 'remove'; collection: Collection; id: string; value?: unknown }
@@ -174,4 +181,7 @@ export type Edit =
     | { op: 'removeModifier'; id: string; index: number }
     | { op: 'levels'; id: string; value: LevelRequest[] }
     | { op: 'removeLevels'; id: string }
+    | { op: 'skin'; id: string; value: SkinBinding }
+    | { op: 'removeSkin'; id: string }
+    | { op: 'paint'; id: string; vertices: number[]; weights?: [number, number][] }
     | { op: 'enter'; id: string };

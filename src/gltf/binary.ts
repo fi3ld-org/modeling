@@ -1,7 +1,8 @@
 import type { CompiledProject } from '../compile.ts';
 
 // https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html
-const FLOAT = 5126,
+const BYTE = 5121,
+    FLOAT = 5126,
     SHORT = 5123,
     UINT = 5125;
 export const VERTEX = 34962,
@@ -84,23 +85,28 @@ export class Binary {
     }
 
     accessor(
-        values: number[],
-        type: 'SCALAR' | 'VEC2' | 'VEC3' | 'VEC4',
+        values: number[] | Float32Array | Uint8Array,
+        type: 'SCALAR' | 'VEC2' | 'VEC3' | 'VEC4' | 'MAT4',
         target?: number,
         range?: { min: number[]; max: number[] }
     ) {
-        // The largest value of each unsigned type is reserved for primitive restart.
-        const componentType =
-            target !== INDEX ? FLOAT : values.some((i) => i >= 65535) ? UINT : SHORT;
-        const stride = componentType === SHORT ? 2 : 4;
-        const bytes = new Uint8Array(values.length * stride);
-        const view = new DataView(bytes.buffer);
-        for (let i = 0; i < values.length; i++) {
-            if (componentType === FLOAT) view.setFloat32(i * 4, values[i], true);
-            else if (componentType === UINT) view.setUint32(i * 4, values[i], true);
-            else view.setUint16(i * 2, values[i], true);
+        let componentType: number, bytes: Uint8Array;
+        if (values instanceof Uint8Array) {
+            componentType = BYTE;
+            bytes = values;
+        } else {
+            // The largest value of each unsigned index type is reserved for primitive restart.
+            componentType =
+                target !== INDEX ? FLOAT : values.some((i) => i >= 65535) ? UINT : SHORT;
+            bytes = new Uint8Array(values.length * (componentType === SHORT ? 2 : 4));
+            const view = new DataView(bytes.buffer);
+            for (let i = 0; i < values.length; i++) {
+                if (componentType === FLOAT) view.setFloat32(i * 4, values[i], true);
+                else if (componentType === UINT) view.setUint32(i * 4, values[i], true);
+                else view.setUint16(i * 2, values[i], true);
+            }
         }
-        const count = values.length / { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4 }[type];
+        const count = values.length / { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4, MAT4: 16 }[type];
         const bufferView = this.add(bytes, target);
         return this.accessors.push({ bufferView, componentType, type, count, ...range }) - 1;
     }
