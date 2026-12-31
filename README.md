@@ -825,8 +825,13 @@ node scripts/still.mjs camera.simulation studio.png --time 2 --width 960 --heigh
   track can reframe a film while keeping the simulation intact. See the
   [camera key format](scripts/movie.mjs) and [sampling rules](scripts/moviePlan.mjs).
 - **Still.** Use `--scene ID --time SECONDS` or `--take ID --tick N` to
-  reconstruct the pose in headless Godot. This captures the active camera,
-  part transforms and deformed surfaces, including fabric. The player
+  capture the active camera, part transforms and deformed surfaces, including
+  fabric. Check `poseSource` in the CLI report. For a static transform tree
+  with a fixed camera, `static` computes the pose from the compiled data
+  at single precision. This avoids launching a player for a still. Replays,
+  animated or deforming parts, physical bodies, game logic, water, tracking
+  or near-vertical cameras and unknown fields use `godot`. The reference
+  function `capturePose` always uses headless Godot. The player
   receives the selected scene or the scenes reachable from the take,
   all their transforms, collision shapes and deformation inputs. It can
   skip static display meshes and texture pixels in this step because the

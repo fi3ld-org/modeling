@@ -5,7 +5,7 @@ import { spawnSync } from 'node:child_process';
 import { parseArgs } from 'node:util';
 import { pathToFileURL } from 'node:url';
 import { ProjectCompiler } from '../src/compile.ts';
-import { capturePose } from './pose.mjs';
+import { stillPose } from './pose.mjs';
 import { scalar, surface } from './cycles/materials.mjs';
 import { instanceWriter } from './cycles/geometry.mjs';
 import { camera, pointLamp, lights } from './cycles/lighting.mjs';
@@ -125,7 +125,7 @@ export function renderStill(project, options = {}) {
     filter(denoise, prefilter);
     if (!['CPU', 'METAL'].includes(device)) throw new Error('Use device CPU or METAL.');
     const start = performance.now();
-    const pose = capturePose(project, { ...poseOptions, width, height });
+    const { pose, source: poseSource } = stillPose(project, { ...poseOptions, width, height });
     const posed = performance.now();
     const dir = mkdtempSync(join(tmpdir(), 'modeling-still-'));
     try {
@@ -195,6 +195,7 @@ export function renderStill(project, options = {}) {
                 device,
                 ...(denoise && { prefilter: prefilter ?? 'accurate' }),
                 threads,
+                poseSource,
                 poseMs: posed - start,
                 prepareMs: prepared - posed,
                 renderMs: finished - prepared,

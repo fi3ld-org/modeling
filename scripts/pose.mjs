@@ -4,6 +4,7 @@ import { endianness, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { packProject, validateTakes } from '../src/index.ts';
 import { stagePlayer } from './player.mjs';
+import { staticPose } from './staticPose.mjs';
 
 function request(project, options) {
     if (
@@ -147,7 +148,19 @@ function readPose(dir, project, options) {
 /** Snapshot an authored frame or a saved replay tick. Matrices are column-major,
  * in Godot coordinates. Local deformation channels use the compiled draw ordering. */
 export function capturePose(project, options = {}) {
+    return playerPose(project, request(project, options));
+}
+
+/** Optimize only offline stills. Reference captures always use the player. */
+export function stillPose(project, options = {}) {
     const config = request(project, options);
+    const pose = staticPose(project, config);
+    return pose
+        ? { pose, source: 'static' }
+        : { pose: playerPose(project, config), source: 'godot' };
+}
+
+function playerPose(project, config) {
     const dir = mkdtempSync(join(tmpdir(), 'modeling-pose-'));
     try {
         stagePlayer(dir, poseProject(project, config), config.take);
