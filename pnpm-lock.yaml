@@ -8,6 +8,9 @@ importers:
 
   .:
     dependencies:
+      earcut:
+        specifier: 3.3.0
+        version: 3.3.0
       manifold-3d:
         specifier: 4.0.0
         version: 4.0.0
@@ -21,6 +24,9 @@ importers:
 
 packages:
 
+  earcut@3.3.0:
+    resolution: {integrity: sha512-hgZvDTH+v/vKMPC83r0x7UiIl/FJeX0+OG16INfInE9Ch7oytO5wrYq3oVwPLZ2+4Cwnjo3DbAdFVYWW3VKBaQ==}
+
   manifold-3d@4.0.0:
     resolution: {integrity: sha512-6N7Deai6HFLLBGp/wUiXgnj3FqWyRi0+H3iLKXM2IjnDjzQmSZnr2UgpR0iKNskxdWAj3R0Uh1sstOKi5rwv0w==}
 
@@ -33,6 +39,8 @@ packages:
     hasBin: true
 
 snapshots:
+
+  earcut@3.3.0: {}
 
   manifold-3d@4.0.0: {}
 

@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { endianness, tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { packProject, takeSummaries } from '../src/index.ts';
+import { packProject, validateTakes } from '../src/index.ts';
 import { stagePlayer } from './player.mjs';
 
 function request(project, options) {
@@ -19,13 +19,17 @@ function request(project, options) {
     for (const n of [width, height])
         if (!Number.isInteger(n) || n < 1 || n > 16384)
             throw new Error('Pose width and height expect whole pixels from 1 to 16384');
+    // Validate the full library before sending just the requested take.
+    const takes = project.takes ?? {};
+    validateTakes(takes, project.scenes);
     if (take !== undefined) {
         if (options.scene !== undefined || options.time !== undefined)
             throw new Error('A saved take sets the scene and time');
-        const target = takeSummaries(project.takes ?? {}).find((t) => t.id === take);
-        if (!target) throw new Error('Choose a saved take');
-        const tick = options.tick === undefined ? target.steps : options.tick;
-        if (!Number.isInteger(tick) || tick < 0 || tick > target.steps)
+        if (typeof take !== 'string' || !Object.hasOwn(takes, take))
+            throw new Error('Choose a saved take');
+        const total = takes[take].sequence.reduce((sum, input) => sum + input.steps, 0);
+        const tick = options.tick === undefined ? total : options.tick;
+        if (!Number.isInteger(tick) || tick < 0 || tick > total)
             throw new Error('Pose tick must be an integer within the saved take');
         return { width, height, take, tick };
     }
@@ -36,6 +40,44 @@ function request(project, options) {
     if (!Number.isFinite(time) || time < 0 || time > 86400)
         throw new Error('Pose time must be between 0 and 86400 seconds');
     return { width, height, scene, time };
+}
+
+// The renderer reads the full meshes and maps directly from the compiled
+// project. The headless player needs every transform, but geometry only for
+// collisions and deformations. Water parameters also drive the sail controller.
+function poseProject(project, config) {
+    const take = config.take === undefined ? undefined : project.takes[config.take];
+    const entry = take?.scene ?? config.scene;
+    const pending = new Set([entry]);
+    const scenes = Object.create(null);
+    const materials = Object.create(null);
+    const meshes = Object.create(null);
+    for (const id of pending) {
+        const scene = project.scenes[id];
+        // Scrubbing never fires a cue. Replays can follow chains and cycles.
+        if (take) {
+            for (const cue of Object.values(scene.cues ?? {})) if (cue.next) pending.add(cue.next);
+        }
+        const nodes = scene.nodes.map((node) => {
+            const n = { ...node };
+            if (!(n.body || n.joints || n.fabric || n.morph)) delete n.mesh;
+            if (n.mesh) meshes[n.mesh] = project.meshes[n.mesh];
+            if (n.morph) for (const key of n.morph.targets) meshes[key] = project.meshes[key];
+            if (n.material && project.materials[n.material].water)
+                materials[n.material] = project.materials[n.material];
+            else delete n.material;
+            return n;
+        });
+        scenes[id] = { ...scene, nodes };
+    }
+    return packProject({
+        entry,
+        scenes,
+        materials,
+        meshes,
+        textures: {},
+        ...(take && { takes: { [config.take]: take } }),
+    });
 }
 
 function matrix(m) {
@@ -108,9 +150,7 @@ export function capturePose(project, options = {}) {
     const config = request(project, options);
     const dir = mkdtempSync(join(tmpdir(), 'modeling-pose-'));
     try {
-        const data = packProject(project);
-        if (config.scene !== undefined) data.entry = config.scene;
-        stagePlayer(dir, data, config.take);
+        stagePlayer(dir, poseProject(project, config), config.take);
         copyFileSync(new URL('./pose.gd', import.meta.url), join(dir, 'pose.gd'));
         writeFileSync(join(dir, 'pose-options.json'), JSON.stringify(config), { flag: 'wx' });
         const run = spawnSync(

@@ -10,6 +10,7 @@ import { scalar, surface } from './cycles/materials.mjs';
 import { instanceWriter } from './cycles/geometry.mjs';
 import { camera, pointLamp, lights } from './cycles/lighting.mjs';
 import { displayPng } from './cycles/display.mjs';
+import { validateFrame } from './cycles/exr.mjs';
 
 function integer(value, max, name) {
     if (!Number.isSafeInteger(value) || value < 1 || value > max)
@@ -111,6 +112,7 @@ export function renderStill(project, options = {}) {
         denoise = false,
         prefilter,
         device = 'CPU',
+        exrOnly = false,
         threads = 4,
         aperture,
         focus,
@@ -118,6 +120,7 @@ export function renderStill(project, options = {}) {
     } = options;
     frameSize(width, height);
     integer(samples, 4096, 'samples');
+    if (typeof exrOnly !== 'boolean') throw new Error('Expected a boolean for exrOnly.');
     integer(threads, 256, 'threads');
     filter(denoise, prefilter);
     if (!['CPU', 'METAL'].includes(device)) throw new Error('Use device CPU or METAL.');
@@ -177,7 +180,8 @@ export function renderStill(project, options = {}) {
             throw new Error('Unexpected EXR size');
         const exr = readFileSync(file);
         const tone = project.scenes[pose.scene].environment?.tone ?? 'filmic';
-        const png = displayPng(exr, width, height, tone);
+        if (exrOnly) validateFrame(exr, width, height);
+        const png = exrOnly ? null : displayPng(exr, width, height, tone);
         const end = performance.now();
         return {
             png,
@@ -200,7 +204,7 @@ export function renderStill(project, options = {}) {
                 focus,
                 exrBytes: exr.length,
                 bytes,
-                outputBytes: png.length,
+                outputBytes: (png ?? exr).length,
             },
         };
     } finally {
@@ -252,10 +256,11 @@ async function main() {
     const start = performance.now();
     const project = await new ProjectCompiler().compile(readFileSync(input, 'utf8'));
     const compileMs = performance.now() - start;
-    const { png, exr, report } = renderStill(project, settings);
-    const frame = output.endsWith('.exr') ? exr : png;
-    writeFileSync(output, frame, { flag: 'wx' });
-    report.outputBytes = frame.length;
+    const { png, exr, report } = renderStill(project, {
+        ...settings,
+        exrOnly: output.endsWith('.exr'),
+    });
+    writeFileSync(output, png ?? exr, { flag: 'wx' });
     process.stdout.write(JSON.stringify({ compileMs, ...report }) + '\n');
 }
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) await main();

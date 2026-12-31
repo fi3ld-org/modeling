@@ -290,6 +290,15 @@ For grain or fabric with a visible stripe at each repeat, try
 up to a quarter of each axis to match the pattern and its slope. Check
 the framing afterwards. Leave it off for unique motifs or precise scales.
 
+### Letter a sign
+
+Give a mesh the recipe
+`{kind:'lettering', text:'MIRAMAR', height:0.6, depth:0.08}`.
+Position its baseline in XY facing +Z. Changing one word updates all parts
+that share it. The [inscription guide](src/geometry/README.md#set-an-inscription)
+explains spacing and glyphs. To draw your own mark with curves and cutouts,
+use an [outline](src/geometry/README.md#extrude-curves-and-holes).
+
 ### Model a lens
 
 A revolved contour can carry both polished faces and a hard rim. The
@@ -798,8 +807,12 @@ node scripts/still.mjs camera.simulation studio.png --time 2 --width 960 --heigh
   [camera key format](scripts/movie.mjs) and [sampling rules](scripts/moviePlan.mjs).
 - **Still.** Use `--scene ID --time SECONDS` or `--take ID --tick N` to
   reconstruct the pose in headless Godot. This captures the active camera,
-  part transforms and deformed surfaces, including fabric. The adapter
-  writes bounded, transient XML and image maps from validated attributes.
+  part transforms and deformed surfaces, including fabric. The player
+  receives the selected scene or the scenes reachable from the take,
+  all their transforms, collision shapes and deformation inputs. It can
+  skip static display meshes and texture pixels in this step because the
+  adapter reads the full render geometry and maps from the compiled project.
+  It writes bounded, transient XML and image maps from validated attributes.
   Only the host chooses local executables and output paths. The report
   separates compilation, pose capture, preparation and rendering. Choose
   `--threads N` and `--samples N` for the CPU budget. Denoising needs
@@ -816,7 +829,9 @@ node scripts/still.mjs camera.simulation studio.png --time 2 --width 960 --heigh
   scanline ZIP. Give the CLI an `.exr` output for the scene-linear plate
   with film exposure, before the display transform. The usual `.png` path
   uses the scene's tone curve, then the sRGB transfer function and tag.
-  Both are available from the same `renderStill` call as `exr` and `png`.
+  By default `renderStill` returns both `exr` and `png`. Set `exrOnly: true`
+  to validate the full linear output and skip creating the PNG. The CLI
+  chooses this mode for an `.exr` destination.
   [Color transform sources and notices](scripts/cycles/Godot.md).
 - **Comparison.** Match the scene, tick and framing first. The interactive
   player uses real-time materials, environment lighting and post-processing.
@@ -835,6 +850,7 @@ still test. Include `tests/pose*.test.mjs` to check the captured geometry.
 ## License and dependencies
 
 The compiler, examples and player scripts are [MIT licensed](LICENSE).
+[Earcut](https://github.com/mapbox/earcut) triangulates outlines under ISC.
 [Manifold](https://github.com/elalish/manifold) supplies solid operations under
 Apache-2.0. [meshoptimizer](https://github.com/zeux/meshoptimizer) supplies
 tangent generation and optional mesh simplification under MIT. [Godot](https://github.com/godotengine/godot) is a separate MIT-licensed

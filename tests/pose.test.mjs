@@ -66,6 +66,7 @@ test('reject invalid pose requests before invoking the player', async () => {
         { height: Infinity },
         { tick: 0 },
         { take: 'unknown' },
+        { take: 'constructor' },
         { take: 'walk', time: 0 },
         { take: 'walk', scene: 'main' },
         { take: 'walk', tick: -1 },
@@ -73,6 +74,9 @@ test('reject invalid pose requests before invoking the player', async () => {
         { take: 'walk', tick: 22 },
     ])
         assert.throws(() => capturePose(p, options), /pose|scene|take/i);
+    p.takes.unrelated = { scene: 'absent', sequence: [{ steps: 1 }] };
+    assert.throws(() => capturePose(p, { take: 'walk' }), /missing scene/);
+    assert.throws(() => capturePose(p), /missing scene/);
 });
 
 test(
@@ -302,5 +306,55 @@ test(
             );
         }
         assert.ok(trace.samples.at(-1).positions.falling[1] < 7.8);
+    }
+);
+
+test(
+    'headless poses retain sail motion through a scene cycle without drawing buffers',
+    native,
+    async () => {
+        const p = game();
+        p.meshes.ocean = { kind: 'plane', size: [45, 45], segments: 8, rings: 8 };
+        p.meshes.hull = { kind: 'box', size: [1, 1, 2] };
+        p.textures.ink = {
+            kind: 'finish',
+            size: 32,
+            colors: ['#122f53', '#259a98'],
+            finish: { kind: 'brushed' },
+        };
+        p.materials.paint = { color: '#ffffff', texture: 'ink' };
+        p.materials.sea = {
+            color: '#18aaaf',
+            water: {
+                depth: '#126685',
+                foam: '#fbffff',
+                speed: 1.2,
+                frequency: 0.6,
+                amplitude: 0.7,
+            },
+        };
+        p.scenes.main.cues.shift.next = 'sail';
+        p.scenes.sail = {
+            camera: { position: [0, 2, 6], target: [0, 0, 0], follow: 'boat' },
+            nodes: {
+                waves: { mesh: 'ocean', material: 'sea' },
+                boat: { mesh: 'hull', material: 'paint' },
+            },
+            game: { player: 'boat', mode: 'sail', speed: 3, water: 'waves' },
+            cues: { exit: { at: 0.1, next: 'bay' } },
+        };
+        p.scenes.bay.cues.return = { at: 5, next: 'main' };
+        const compiled = await compileProject(p);
+        const trace = traceTake(compiled, 'walk', 1, ['boat']);
+        // Leave the full draw buffers to the renderer. Reading either here would
+        // require a second payload even though the boat has no collision shape.
+        const unavailable = () => assert.fail('Unexpected draw-only buffer read');
+        Object.defineProperty(compiled.textures.ink, 'data', { get: unavailable });
+        Object.defineProperty(compiled.meshes, 'hull', { get: unavailable });
+        const boat = capturePose(compiled, { take: 'walk', tick: 8 });
+        assert.equal(boat.scene, 'sail');
+        close(find(boat, 'boat').matrix.slice(12, 15), trace.samples[7].positions.boat);
+        assert.equal(capturePose(compiled, { take: 'walk' }).scene, 'bay');
+        assert.equal(compiled.scenes.sail.nodes[1].mesh, 'hull');
     }
 );

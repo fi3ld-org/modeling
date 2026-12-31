@@ -109,3 +109,15 @@ export function readFrame(bytes, width, height, consume) {
     }
     expect(next === bytes.length);
 }
+
+// An EXR export still has to validate the entire image. Scan linear RGB
+// directly so that it does not allocate and compress a discarded preview.
+export function validateFrame(bytes, width, height) {
+    readFrame(bytes, width, height, (_, row) => {
+        const values = new DataView(row.buffer, row.byteOffset, row.byteLength);
+        for (let i = width * 4; i < row.byteLength; i += 4) {
+            if (!Number.isFinite(values.getFloat32(i, true)))
+                throw new Error('Non-finite light in EXR output');
+        }
+    });
+}

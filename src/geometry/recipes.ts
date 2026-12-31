@@ -5,6 +5,8 @@ import { border, extrude } from './extrude.ts';
 import { box, dome, plane, sphere, torus } from './primitives.ts';
 import { lathe, loft } from './rings.ts';
 import { planRevolve } from './revolve.ts';
+import { planOutline } from './outline.ts';
+import { letterOutlines } from './letters/index.ts';
 import { tube } from './tube.ts';
 import type { Surface } from './surface.ts';
 import type { Geometry, MeshEstimate, Point2, Point3 } from './types.ts';
@@ -259,6 +261,19 @@ export function planShape(recipe: Geometry): Plan {
                 estimate: radialSize(spans * count(steps, 1, 32), n, capped),
                 create: () => tube(path, radii, n, steps, capped, closed),
             };
+        }
+        case 'outline':
+            shape('islands depth steps');
+            return planOutline(recipe);
+        case 'lettering': {
+            shape('text height depth steps tracking align width slant');
+            const { depth, steps } = recipe;
+            return planOutline({
+                kind: 'outline',
+                depth,
+                steps,
+                islands: letterOutlines(recipe),
+            });
         }
         case 'extrude': {
             shape('polygon depth');

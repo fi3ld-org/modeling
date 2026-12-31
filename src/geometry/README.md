@@ -36,27 +36,107 @@ has flat arrays of XYZ positions, unit XYZ normals, UV pairs and zero-based tria
 The [TypeScript union](types.ts) defines the property names and tuple order. All dimensions
 are positive unless a pole or zero bevel is explicitly allowed. Segment counts are integers.
 
-| Kind       | Construction                                                                                                                                                                                                                     |
-| ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `box`      | Full XYZ `size`, centered at the origin. Optional `bevel` smaller than half the narrowest dimension. `segments` divides each edge or each bevel band. Defaults to one for plain faces and three for bevels.                      |
-| `plane`    | Full XZ `size`, facing +Y. `segments` and `rings` divide X and Z. The default is one segment and as many rings as segments.                                                                                                      |
-| `sphere`   | `radius`, `segments` around Y and `rings` from pole to pole. Default ring count is half the segment count rounded up.                                                                                                            |
-| `dome`     | Ellipse `radii: [x,y]` on the +Z side of a sphere of `radius`. Optional `offset: [x,y]` shifts its center. The entire ellipse must fit. Defaults to 32 `segments` and 6 `rings`. UVs share the sphere's XY projection.           |
-| `cylinder` | Bottom `radius`, centered `height` along Y and optional `topRadius`. A zero top makes a cone.                                                                                                                                    |
-| `torus`    | Major `radius` around Y, smaller `tube` radius and `rings` around the tube, default 12.                                                                                                                                          |
-| `lathe`    | Rotate `profile` pairs [radius, y] about Y in strictly rising order. End radii may be zero.                                                                                                                                      |
-| `revolve`  | Sweep one closed `profile` of [radius, axial position] pairs around X, Y or Z. See [turned solids](#turned-solids).                                                                                                              |
-| `loft`     | Interpolate `sections` [z, radiusX, radiusY, offsetX?, offsetY?] in strictly rising Z. Offsets default to zero. Both radii can be zero at either end. Cubic interpolation preserves extrema and the specified cross sections.    |
-| `tube`     | Sweep a circle along XYZ `path` points. Supply one `radius` or one per point. Smooth bends use parallel transport. Use `closed: true` to join the ends without duplicating the first point. Do not reverse direction at a point. |
-| `extrude`  | A simple XY `polygon` in either winding and full `depth` centered on Z. Concavities are allowed. Omit repeated, collinear and closing corners. Holes can be cut later with a solid subtraction.                                  |
-| `mesh`     | Explicit indexed `positions` and `indices`. Optional `uvs` defaults to zero. Duplicate vertices for hard edges.                                                                                                                  |
-| `cage`     | Indexed quad control net with Catmull–Clark `levels`, optional `creases` and per-corner `cornerUVs`. See [control cages](#control-cages).                                                                                        |
-| `nurbs`    | Rectangular rational surface with weighted controls, clamped knots and analytic normals. See [NURBS patches](#nurbs-patches).                                                                                                    |
-| `implicit` | Smooth unions and cuts between rounded, tapered segments and rotated ellipsoids. See [implicit volumes](#implicit-volumes).                                                                                                      |
+| Kind        | Construction                                                                                                                                                                                                                     |
+| ----------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `box`       | Full XYZ `size`, centered at the origin. Optional `bevel` smaller than half the narrowest dimension. `segments` divides each edge or each bevel band. Defaults to one for plain faces and three for bevels.                      |
+| `plane`     | Full XZ `size`, facing +Y. `segments` and `rings` divide X and Z. The default is one segment and as many rings as segments.                                                                                                      |
+| `sphere`    | `radius`, `segments` around Y and `rings` from pole to pole. Default ring count is half the segment count rounded up.                                                                                                            |
+| `dome`      | Ellipse `radii: [x,y]` on the +Z side of a sphere of `radius`. Optional `offset: [x,y]` shifts its center. The entire ellipse must fit. Defaults to 32 `segments` and 6 `rings`. UVs share the sphere's XY projection.           |
+| `cylinder`  | Bottom `radius`, centered `height` along Y and optional `topRadius`. A zero top makes a cone.                                                                                                                                    |
+| `torus`     | Major `radius` around Y, smaller `tube` radius and `rings` around the tube, default 12.                                                                                                                                          |
+| `lathe`     | Rotate `profile` pairs [radius, y] about Y in strictly rising order. End radii may be zero.                                                                                                                                      |
+| `revolve`   | Sweep one closed `profile` of [radius, axial position] pairs around X, Y or Z. See [turned solids](#turned-solids).                                                                                                              |
+| `loft`      | Interpolate `sections` [z, radiusX, radiusY, offsetX?, offsetY?] in strictly rising Z. Offsets default to zero. Both radii can be zero at either end. Cubic interpolation preserves extrema and the specified cross sections.    |
+| `tube`      | Sweep a circle along XYZ `path` points. Supply one `radius` or one per point. Smooth bends use parallel transport. Use `closed: true` to join the ends without duplicating the first point. Do not reverse direction at a point. |
+| `extrude`   | A simple XY `polygon` in either winding and full `depth` centered on Z. Concavities are allowed. Omit repeated, collinear and closing corners.                                                                                   |
+| `outline`   | [Extrude curves and holes](#extrude-curves-and-holes) from one or more flat islands.                                                                                                                                             |
+| `lettering` | [Set an inscription](#set-an-inscription) in geometric capitals with editable spacing, width, slant and depth.                                                                                                                   |
+| `mesh`      | Explicit indexed `positions` and `indices`. Optional `uvs` defaults to zero. Duplicate vertices for hard edges.                                                                                                                  |
+| `cage`      | Indexed quad control net with Catmull–Clark `levels`, optional `creases` and per-corner `cornerUVs`. See [control cages](#control-cages).                                                                                        |
+| `nurbs`     | Rectangular rational surface with weighted controls, clamped knots and analytic normals. See [NURBS patches](#nurbs-patches).                                                                                                    |
+| `implicit`  | Smooth unions and cuts between rounded, tapered segments and rotated ellipsoids. See [implicit volumes](#implicit-volumes).                                                                                                      |
 
 Circular shapes default to 32 segments. Open tubes, lofts and lathes have flat end caps
 unless `capped` is false. Use `steps` to interpolate more rows per control interval on a loft
 or tube. Its default of one connects the indicated rows directly. Closed tubes have no caps.
+
+## Extrude curves and holes
+
+Use an `outline` for a shaped plate, stencil or emblem. Each island is one
+continuous piece. Describe its outside and any through holes on the XY plane.
+The front is at +depth/2 and faces +Z. This arch has a rounded opening.
+
+```ts
+const arch = {
+    kind: 'outline',
+    depth: 0.12,
+    steps: 10,
+    islands: [
+        {
+            outer: [
+                [-1, 0],
+                [1, 0],
+                [1, 1],
+                [1, 2, -1, 2, -1, 1],
+            ],
+            holes: [
+                [
+                    [-0.4, 0.8],
+                    [-0.4, 0.27, 0.4, 0.27, 0.4, 0.8],
+                    [0.4, 1.33, -0.4, 1.33, -0.4, 0.8],
+                ],
+            ],
+        },
+    ],
+};
+```
+
+Start each contour with `[x,y]`. Continue with lines to `[x,y]`, quadratic
+Bézier curves `[cx,cy,x,y]` or cubics `[c1x,c1y,c2x,c2y,x,y]`. The last point
+connects back to the first in a straight line unless a segment already closed
+the loop. Winding is normalized. The walls shade continuously across smooth
+joins and the caps keep sharp rims and independent UV space.
+
+Keep the paths simple and separate. Holes must be inside their island, and
+boundaries cannot cross or touch. For material inside a hole, add a separate
+island. There can be 1–128 islands, up to 256 loops and up to 4,096 sampled
+corners in total. The default `steps` is 6 segments per curve, from 1 to 32.
+For close curves the sampled edges must also fit. Increase the steps or split
+an intricate drawing into parts when needed. The compiler checks the input
+and verifies the connectivity and area after triangulation.
+
+## Set an inscription
+
+```ts
+const sign = {
+    kind: 'lettering',
+    text: 'CAFÉ MIRAMAR',
+    height: 0.4,
+    depth: 0.05,
+    align: 'center',
+    tracking: 0.04,
+    width: 0.92,
+    slant: 0.08,
+};
+```
+
+The [built-in alphabet](letters/index.ts) draws closed contours. The same
+extrusion, curve resolution, hole and mesh checks apply. No system font or
+network connection is needed. Characters become geometry with pickable
+faces, even in a GLB. The editable words stay in the Simulation file.
+
+- Use one line with 1–64 characters, including at least one visible glyph.
+  Latin letters render in capitals. Supported accents include Á, Ñ and Ü.
+  Digits, spaces and [common punctuation](letters/signs.ts) are available.
+  Unsupported glyphs fail the edit. For a custom mark use an `outline`.
+- `height` measures capitals from the baseline Y=0. Allow space above for
+  accents and below for descenders. Centered alignment is the default.
+  Set `align` to `left` or `right` to anchor the start or end at X=0.
+- Optical spacing is built in. `tracking` adds −0.05 to 2 cap heights
+  per gap. `width` scales the full line, including gaps, from 0.25 to 4.
+  `slant` shifts X by −1 to 1 times Y. The defaults are 0, 1 and 0.
+  `depth` is the full thickness in Z. Use a single shared recipe to
+  replace a whole inscription in multiple scenes.
 
 ## Turned solids
 

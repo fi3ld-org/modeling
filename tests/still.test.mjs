@@ -97,6 +97,7 @@ test('standalone scene uses angular camera projection, shared assets and corner 
     ).xml;
     assert.match(quick, /denoiser_prefilter="fast"/);
     assert.throws(() => renderStill(project, { width: 8192, height: 8192 }), /megapixels/);
+    assert.throws(() => renderStill(project, { exrOnly: 'false' }), /exrOnly/);
 });
 test('a posed UV tangent follows the turned surface, and transparent unlit materials stay transparent', () => {
     const mesh = {
@@ -129,6 +130,15 @@ test(
         assert.equal(report.triangles, 24);
         assert.equal(report.instances, 2);
         assert.equal(report.scene, 'main');
+        const linear = renderStill(await panel(), {
+            ...options,
+            samples: 2,
+            threads: 2,
+            exrOnly: true,
+        });
+        assert.equal(linear.png, null);
+        assert.equal(linear.exr.readUInt32LE(0), 20000630);
+        assert.equal(linear.report.outputBytes, linear.exr.length);
         const veil = await panel();
         veil.materials.gold = { color: '#fb3c05', opacity: 0.36, unlit: true };
         const glass = renderStill(veil, { ...options, samples: 1, threads: 2 });

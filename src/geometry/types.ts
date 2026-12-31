@@ -1,4 +1,22 @@
 export type Point2 = [number, number];
+export type CurvePoint =
+    | Point2
+    | [number, number, number, number]
+    | [number, number, number, number, number, number];
+export type Contour = CurvePoint[];
+export type OutlineIsland = { outer: Contour; holes?: Contour[] };
+export type Outline = { kind: 'outline'; islands: OutlineIsland[]; depth: number; steps?: number };
+export type Lettering = {
+    kind: 'lettering';
+    text: string;
+    height: number;
+    depth: number;
+    steps?: number;
+    tracking?: number;
+    align?: 'left' | 'center' | 'right';
+    width?: number;
+    slant?: number;
+};
 export type Point3 = [number, number, number];
 export type Axis = 'x' | 'y' | 'z';
 export type TopologyKind = 'vertex' | 'edge' | 'face' | 'boundary';
@@ -264,6 +282,8 @@ type Shape =
       }
     | { kind: 'loft'; sections: Section[]; segments?: number; steps?: number; capped?: boolean }
     | { kind: 'extrude'; polygon: Point2[]; depth: number }
+    | Outline
+    | Lettering
     | {
           kind: 'tube';
           path: Point3[];

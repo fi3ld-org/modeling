@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { deflateSync, inflateSync, crc32 } from 'node:zlib';
 import { displayPng, displayPixel } from '../scripts/cycles/display.mjs';
-import { readFrame } from '../scripts/cycles/exr.mjs';
+import { readFrame, validateFrame } from '../scripts/cycles/exr.mjs';
 import { camera } from '../scripts/cycles/lighting.mjs';
 
 const width = 13,
@@ -112,6 +112,21 @@ test('mismatched and incomplete frames cannot pass for a renderer result', () =>
     assert.throws(() => parse(mismatch));
     assert.throws(() => parse(Buffer.concat([source, Buffer.of(0)])));
     assert.throws(() => parse(source, -10));
+});
+test('linear export checks every RGB channel without producing a preview', () => {
+    for (const compression of [0, 2, 3]) {
+        const source = frame(compression);
+        const copy = Buffer.from(source);
+        validateFrame(source, width, height);
+        assert.deepEqual(source, copy);
+        assert.throws(() => validateFrame(source.subarray(0, -1), width, height));
+    }
+    for (const channel of [0, 1, 2]) {
+        const source = frame(0);
+        source.writeFloatLE(channel ? Infinity : NaN, source.length - 4 - width * 4 * channel);
+        assert.throws(() => validateFrame(source, width, height), /Non-finite/);
+        assert.throws(() => displayPng(source, width, height, 'filmic'), /Non-finite/);
+    }
 });
 test('all display responses are neutral, monotonic and finite, including HDR whites', () => {
     const grey = (t, v) => {
