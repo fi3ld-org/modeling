@@ -36,7 +36,7 @@ export function emptyProject(): Project {
     };
 }
 
-function parseProject(text: string): unknown {
+export function parseProject(text: string): unknown {
     check(typeof text === 'string' && text.length <= 2_000_000, 'source length');
     return JSON.parse(text);
 }

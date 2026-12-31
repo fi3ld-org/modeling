@@ -46,6 +46,51 @@ const bake = {
     options: { maxDistance: 0.5 },
 };
 const conform = { op: 'conform', from: 'low', to: 'high', id: 'cover', options: { gap: 0.01 } };
+
+test('a fitted surface can follow the same joints after saving, and keeps protected paint', async () => {
+    const p = example();
+    p.skins = {
+        low: {
+            bones: [
+                { start: [0, 0, 0], radius: 1 },
+                { start: [1, 1, 0], radius: 1 },
+            ],
+            paint: [{ vertices: [0], weights: [[1, 1]] }],
+        },
+    };
+    const step = { op: 'transferSkin', from: 'low', to: 'high', options: { maxDistance: 0.25 } };
+    const nodes = [
+        { op: 'node', scene: 'main', id: 'pin', value: { position: [0, 0, 0] } },
+        { op: 'node', scene: 'main', id: 'tip', value: { parent: 'pin', position: [1, 1, 0] } },
+        {
+            op: 'node',
+            scene: 'main',
+            id: 'jacket',
+            value: { mesh: 'high', joints: ['pin', 'tip'] },
+        },
+    ];
+    const { project, generated } = await applyProjectEdits(p, [step, ...nodes]);
+    assert.equal(generated.id, 'high');
+    assert.equal(generated.diagnostics.matched, 4);
+    assert.ok(generated.diagnostics.added > 0);
+    assert.equal(p.skins.high, undefined);
+    const saved = readProject(JSON.stringify(project));
+    const skin = (await compileProject(saved)).meshes.high.skin;
+    assert.equal(skin.weights[0], 1);
+    assert.equal(skin.bones[0], 1);
+    await assert.rejects(applyProjectEdits(saved, [step]), /preserve/);
+    const again = await applyProjectEdits(saved, [{ ...step, preserve: true }]);
+    assert.deepEqual(again.project.skins.high, saved.skins.high);
+    assert.equal(again.generated.diagnostics.protected, generated.diagnostics.painted);
+    for (const bad of [
+        { to: 'low' },
+        { from: 'detail' },
+        { options: { maxDistance: 0.005 } },
+        { preserve: 'yes' },
+        { mode: 'auto' },
+    ])
+        await assert.rejects(applyProjectEdits(p, [{ ...step, ...bad }]));
+});
 const node = {
     op: 'node',
     id: 'cover',

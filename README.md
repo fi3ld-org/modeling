@@ -505,6 +505,27 @@ Omit `weights` to restore automatic binding at those points. Remove the part
 references and the binding with `removeSkin` in one batch. The [GLB exporter](src/gltf/README.md)
 keeps skins and keyed transforms. Verify procedural motion in Godot.
 
+### Dress a rigged model
+
+Fit a recipient to a donor in the same rest coordinates. Then use
+`applyProjectEdits` on the saved project with
+`{op:'transferSkin',from:'body',to:'coat',options:{maxDistance:0.03}}`
+as the first edit. Follow it with ordinary node edits to list the body's
+joints on each coat instance in the same order. Distances use project units.
+Test an extreme bend before accepting the fit. A static clearance test alone
+cannot measure the animated gap.
+
+The closest aligned donor triangle supplies interpolated weights, including
+manual corrections. Nearby layers with the same orientation can be ambiguous.
+Use the appropriate donor mesh, a distance cutoff or a `vertices` mask.
+Existing target weights require `preserve:true` and matching anchors.
+This protects painted vertices. `tolerance` limits per-bone error when the
+automatic binding already follows the donor. A miss or more than 4,096
+required corrections normally aborts the transaction. Choose
+`fallback:'surface'` or `fallback:'anchors'` to explicitly allow automatic
+substitution. Review the counts and errors in `generated.diagnostics`
+and inspect the [transfer tests](tests/transfer-skin-pose.test.mjs).
+
 Motion on player descendants can follow movement. For a walking cycle,
 use `{property: 'rotation', wave: 'sin', driver: 'stride', period: 1.8, amount: [0.4,0,0]}`.
 The period and delay use distance traveled. The stride fades at rest.
@@ -594,15 +615,20 @@ small. `packProject` produces derived buffers for the player, with winding adjus
 to Godot. With a second argument, the exact previously acknowledged compiled
 project, unchanged meshes, textures, expanded node lists and animation tracks can be
 null to reuse the player's resources. Treat compiled buffers as read-only.
-The compiler can then reuse verified pairs of base and target meshes after
-changes to poses, cameras or weights. A dropped key deletes a resource. Use complete buffers after any
+Each compiler retains at most one valid generation of procedural assets.
+A camera or material edit can reuse unchanged water and particle recipes.
+It still checks references and charges the total budget. A changed recipe
+invalidates its result. The compiler also reuses verified pairs of base
+and target meshes after changes to poses, cameras or weights. A dropped key deletes a resource. Use complete buffers after any
 unconfirmed delivery or player restart. Feed it compiled data from a validated project. Never treat arbitrary
 archives, Godot scripts or packed renderer data as editable documents.
 
 The Godot player batches nearby opaque parts with the same mesh, style and
-moving ancestor. It preserves their IDs for selection and masks. Non-uniform
-scales remain on the draw node or in a shared, stretched copy of the mesh
-for rotated arrays. The original mesh remains available for precise picks.
+moving ancestor. It preserves their IDs for selection and masks. The 4.7.2
+Compatibility path can also group instances with different positive stretches
+and rotations under a stable anchor. It uses the composite inverse transpose
+for correct normals. Other renderers and unverified versions keep shared
+stretch, a stretched copy or individual draws where needed. The original mesh remains available for precise picks.
 Scenes exceeding the renderer's per-object light limit keep independently
 lit objects separate. Compare the actual frame and the reported viewport
 draws, including shadow draws, when evaluating a scene.
@@ -637,7 +663,15 @@ node scripts/still.mjs camera.simulation studio.png --time 2 --width 960 --heigh
   Only the host chooses local executables and output paths. The report
   separates compilation, pose capture, preparation and rendering. Choose
   `--threads N` and `--samples N` for the CPU budget. Denoising needs
-  Open Image Denoise in the standalone build.
+  Open Image Denoise in the standalone build. To opt into physical depth
+  of field add `--aperture 0.045 --focus 3.81`. These are a lens radius
+  and a distance down the optical axis, both in scene units.
+- **Color.** The standalone build must support float OpenEXR with
+  scanline ZIP. Give the CLI an `.exr` output for the scene-linear plate
+  with film exposure, before the display transform. The usual `.png` path
+  uses the scene's tone curve, then the sRGB transfer function and tag.
+  Both are available from the same `renderStill` call as `exr` and `png`.
+  [Color transform sources and notices](scripts/cycles/Godot.md).
 - **Comparison.** Match the scene, tick and framing first. The interactive
   player uses real-time materials, environment lighting and post-processing.
   Cycles reconstructs lights and physical surfaces for indirect transport.

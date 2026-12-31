@@ -14,18 +14,30 @@ export {
     type RasterOptions,
 } from './pbr/raster/index.ts';
 export * from './particles/index.ts';
-export * from './project.ts';
+export {
+    emptyProject,
+    readExpandedProject,
+    readProject,
+    collections,
+    editProject,
+} from './project.ts';
 export * from './projectSurface.ts';
 export * from './contact.ts';
 export * from './pbr/photo/index.ts';
 export * from './pbr/bake/index.ts';
 export { SurfaceIndex, type SurfaceHit as ClosestSurfaceHit } from './geometry/proximity.ts';
 export * from './geometry/conform.ts';
-export * from './validate.ts';
+export {
+    MAX_EXTRA_TRIANGLES,
+    MAX_SHAPE_VERTICES,
+    validateProject,
+    checkedProject,
+} from './validate.ts';
 export * from './compile.ts';
 export * from './pack.ts';
 export * from './levels.ts';
 export * from './skin.ts';
+export * from './skin/transfer.ts';
 export * from './take.ts';
 export type { LocalModelEdit } from './instances.ts';
 export { inspectUsage, validateUsageQuery, type UsageQuery } from './usage.ts';

@@ -1,0 +1,103 @@
+import { inflateSync } from 'node:zlib';
+
+// Read only our renderer's flat, origin-zero RGBA float scanlines, with
+// ZIP, ZIPS or no compression. The image is produced in a private directory.
+// File layout: https://openexr.com/en/latest/OpenEXRFileLayout.html
+function expect(ok) {
+    if (!ok) throw new Error('Inconsistent standalone Cycles EXR');
+}
+
+function header(bytes, width, height) {
+    expect(bytes.readUInt32LE(0) === 20000630 && bytes.readUInt32LE(4) === 2);
+    const attrs = new Map();
+    let offset = 8;
+    const word = () => {
+        const end = bytes.indexOf(0, offset);
+        expect(end >= offset && end - offset <= 31);
+        const text = bytes.toString('latin1', offset, end);
+        offset = end + 1;
+        return text;
+    };
+    for (let name = word(); name; name = word()) {
+        const tag = word();
+        const length = bytes.readUInt32LE(offset);
+        offset += 4;
+        expect(offset + length <= Math.min(bytes.length, 65536) && !attrs.has(name));
+        attrs.set(name, { tag, data: bytes.subarray(offset, offset + length) });
+        offset += length;
+    }
+    const attr = (name, tag, size) => {
+        const field = attrs.get(name);
+        expect(field?.tag === tag && field.data.length === size);
+        return field.data;
+    };
+    const rect = attr('dataWindow', 'box2i', 16);
+    expect(
+        rect.readBigUInt64LE(0) === 0n &&
+            rect.readInt32LE(8) === width - 1 &&
+            rect.readInt32LE(12) === height - 1
+    );
+    expect(attr('lineOrder', 'lineOrder', 1)[0] === 0);
+    const channels = attr('channels', 'chlist', 73);
+    for (let i = 0; i < 4; i++) {
+        const at = i * 18;
+        expect(channels[at] === 'ABGR'.charCodeAt(i) && channels[at + 1] === 0);
+        // Full floats, no chroma subsampling.
+        expect(
+            channels.readInt32LE(at + 2) === 2 &&
+                channels.readUInt32LE(at + 10) === 1 &&
+                channels.readUInt32LE(at + 14) === 1
+        );
+    }
+    expect(channels[72] === 0);
+    const kind = attr('compression', 'compression', 1)[0];
+    expect([0, 2, 3].includes(kind));
+    return { offset, lines: kind === 3 ? 16 : 1, compressed: kind !== 0 };
+}
+
+function unpack(source, expected, compressed) {
+    // Writers leave incompressible blocks in their original representation.
+    if (source.length === expected) return source;
+    expect(compressed && source.length > 0 && source.length < expected);
+    const packed = inflateSync(source, { maxOutputLength: expected });
+    expect(packed.length === expected);
+    for (let i = 1; i < packed.length; i++) packed[i] += packed[i - 1] - 128;
+    const result = Buffer.allocUnsafe(expected);
+    const half = expected / 2;
+    for (let i = 0; i < half; i++) {
+        result[i * 2] = packed[i];
+        result[i * 2 + 1] = packed[i + half];
+    }
+    return result;
+}
+
+// Consume one scanline at a time. Avoid another whole-image float copy.
+export function readFrame(bytes, width, height, consume) {
+    expect(
+        Number.isInteger(width) &&
+            Number.isInteger(height) &&
+            width > 0 &&
+            height > 0 &&
+            width <= 8192 &&
+            height <= 8192 &&
+            width * height <= 16_777_216
+    );
+    const { offset, lines, compressed } = header(bytes, width, height);
+    const entries = Math.ceil(height / lines);
+    let next = offset + entries * 8;
+    for (let i = 0; i < entries; i++) {
+        const at = Number(bytes.readBigUInt64LE(offset + 8 * i));
+        const first = i * lines,
+            count = Math.min(lines, height - first);
+        expect(at === next && bytes.readInt32LE(at) === first);
+        const length = bytes.readUInt32LE(at + 4);
+        next = at + 8 + length;
+        expect(next <= bytes.length);
+        const pixels = unpack(bytes.subarray(at + 8, next), width * count * 16, compressed);
+        for (let y = 0; y < count; y++) {
+            const start = y * width * 16;
+            consume(first + y, pixels.subarray(start, start + width * 16));
+        }
+    }
+    expect(next === bytes.length);
+}

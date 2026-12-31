@@ -21,7 +21,7 @@ import { validateTakes } from './take.ts';
 import { validateFinish } from './pbr/index.ts';
 import { validateRaster } from './pbr/raster/index.ts';
 import { validateFabric } from './fabric.ts';
-import { expandGenerators } from './generators.ts';
+import { expandGenerators, type GeneratorPass } from './generators.ts';
 import type {
     Body,
     Camera,
@@ -418,6 +418,11 @@ export function validateProject(input: unknown): asserts input is Project {
 
 /** Project with generated models resolved. Callers must snapshot live input before an await. */
 export function checkedProject(input: unknown): Project {
+    return checkedCompilation(input);
+}
+
+/** Internal compiler entry. Public validation always expands independently. */
+export function checkedCompilation(input: unknown, pass?: GeneratorPass): Project {
     finiteJson(input);
     only(
         input,
@@ -426,7 +431,7 @@ export function checkedProject(input: unknown): Project {
     );
     const source = input as Project;
     check(source.format === 'fi3ld.simulation' && source.version === 1, 'file version');
-    const p = expandGenerators(source);
+    const p = expandGenerators(source, pass);
     const meshes = dictionary(p.meshes, 256, 'meshes');
     const facesById = new Map<string, number>();
     const levelBounds = new Map<string, number>();
@@ -443,7 +448,12 @@ export function checkedProject(input: unknown): Project {
         const m = p.meshes[name];
         check(m && typeof m === 'object', 'mesh');
         if (m.kind !== 'solid') {
-            const cost = estimateMesh(m);
+            // Only private generator output can keep its identity. Never
+            // trust an authored recipe by reference, even on an unchanged ID.
+            const generated = pass && !Object.hasOwn(source.meshes, name) ? pass : undefined;
+            const seen = generated?.previous.meshes.get(m);
+            const cost = seen?.cost ?? estimateMesh(m);
+            generated?.next.meshes.set(m, seen ?? { key: JSON.stringify(m), cost });
             vertexBounds.set(name, cost.vertices);
             facesById.set(name, cost.triangles);
             levelBounds.set(name, cost.triangles);

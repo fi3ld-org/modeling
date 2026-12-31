@@ -19,8 +19,20 @@ function facing(direction, center = [0, 0, 0], roll = 0) {
     return [...right, 0, ...up, 0, ...z, 0, ...center, 1];
 }
 
-export function camera({ matrix, fov, size }, width, height) {
+export function camera({ matrix, fov, size }, width, height, aperture = 0, focus) {
     if (matrix.length !== 16) throw new Error('Invalid camera transform');
+    if (
+        !Number.isFinite(aperture) ||
+        aperture < 0 ||
+        aperture > 1000 ||
+        ((aperture !== 0 || focus !== undefined) &&
+            (!Number.isFinite(focus) || focus <= 0 || focus > 100000 || aperture === 0))
+    )
+        throw new Error('Use aperture radius with a positive focus distance');
+    const lens =
+        aperture > 0
+            ? ' aperturesize="' + scalar(aperture) + '" focaldistance="' + scalar(focus) + '"'
+            : '';
     const basis = matrix.slice();
     // Godot points down -Z. Cycles uses +Z and expresses its field of
     // view across the smaller image dimension.
@@ -41,6 +53,7 @@ export function camera({ matrix, fov, size }, width, height) {
         scalar(height) +
         '" ' +
         settings +
+        lens +
         '/></transform>'
     );
 }

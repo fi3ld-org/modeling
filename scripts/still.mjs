@@ -9,6 +9,7 @@ import { capturePose } from './pose.mjs';
 import { scalar, surface } from './cycles/materials.mjs';
 import { instanceWriter } from './cycles/geometry.mjs';
 import { camera, pointLamp, lights } from './cycles/lighting.mjs';
+import { displayPng } from './cycles/display.mjs';
 
 function integer(value, max, name) {
     if (!Number.isSafeInteger(value) || value < 1 || value > max)
@@ -24,7 +25,12 @@ function frameSize(width, height) {
 
 // The bridge takes compiled data and an observed pose. Projects cannot provide
 // XML, node programs, filenames, command arguments, or paths to the renderer.
-export function describePose(project, pose, { width, height, denoise = false }, asset) {
+export function describePose(
+    project,
+    pose,
+    { width, height, denoise = false, aperture, focus },
+    asset
+) {
     frameSize(width, height);
     const stage = project.scenes[pose.scene];
     const env = stage.environment ?? {};
@@ -51,9 +57,9 @@ export function describePose(project, pose, { width, height, denoise = false }, 
     );
     emit.push(
         '<cycles>',
-        '<film exposure="' + scalar(env.exposure ?? 1) + '"/>',
+        '<film exposure="' + scalar(env.exposure ?? 0.9) + '"/>',
         '<integrator max_bounce="7" use_denoise="' + !!denoise + '" denoise_use_gpu="false"/>',
-        camera(pose.camera, width, height),
+        camera(pose.camera, width, height, aperture, focus),
         lights(env, center, span)
     );
     for (const node of pose.nodes) {
@@ -91,6 +97,8 @@ export function renderStill(project, options = {}) {
         height = 720,
         denoise = false,
         threads = 4,
+        aperture,
+        focus,
         ...poseOptions
     } = options;
     frameSize(width, height);
@@ -111,7 +119,12 @@ export function renderStill(project, options = {}) {
                 throw new Error('Reduce geometry or texture levels for this frame');
             writeFileSync(join(dir, name), payload, { flag: 'wx' });
         };
-        const { xml, ...stats } = describePose(project, pose, { width, height, denoise }, asset);
+        const { xml, ...stats } = describePose(
+            project,
+            pose,
+            { width, height, denoise, aperture, focus },
+            asset
+        );
         asset('scene.xml', xml);
         const prepared = performance.now();
         const result = spawnSync(
@@ -128,7 +141,7 @@ export function renderStill(project, options = {}) {
                 '--samples',
                 String(samples),
                 '--output',
-                'frame.png',
+                'frame.exr',
                 'scene.xml',
             ],
             { cwd: dir, encoding: 'utf8', timeout: 900_000 }
@@ -140,17 +153,17 @@ export function renderStill(project, options = {}) {
             /\b(error|fatal)\b|unknown (?:shader|input socket|output socket)/i.test(log)
         )
             throw new Error('Cycles failed. ' + log.slice(-1500));
-        const png = readFileSync(join(dir, 'frame.png'));
-        if (
-            png.length < 33 ||
-            png.toString('hex', 0, 8) !== '89504e470d0a1a0a' ||
-            png.readUInt32BE(16) !== width ||
-            png.readUInt32BE(20) !== height
-        )
-            throw new Error('Missing or inconsistent Cycles output');
+        const finished = performance.now();
+        const file = join(dir, 'frame.exr');
+        if (statSync(file).size > 65536 + 16 * height * (width + 1))
+            throw new Error('Unexpected EXR size');
+        const exr = readFileSync(file);
+        const tone = project.scenes[pose.scene].environment?.tone ?? 'filmic';
+        const png = displayPng(exr, width, height, tone);
         const end = performance.now();
         return {
             png,
+            exr,
             report: {
                 ...stats,
                 width,
@@ -160,7 +173,12 @@ export function renderStill(project, options = {}) {
                 threads,
                 poseMs: posed - start,
                 prepareMs: prepared - posed,
-                renderMs: end - prepared,
+                renderMs: finished - prepared,
+                displayMs: end - finished,
+                tone,
+                aperture,
+                focus,
+                exrBytes: exr.length,
                 bytes,
                 outputBytes: png.length,
             },
@@ -171,7 +189,18 @@ export function renderStill(project, options = {}) {
 }
 
 async function main() {
-    const flags = ['scene', 'time', 'take', 'tick', 'width', 'height', 'samples', 'threads'];
+    const flags = [
+        'scene',
+        'time',
+        'take',
+        'tick',
+        'width',
+        'height',
+        'samples',
+        'threads',
+        'aperture',
+        'focus',
+    ];
     const {
         values,
         positionals: [input, output, ...rest],
@@ -182,9 +211,15 @@ async function main() {
             denoise: { type: 'boolean' },
         },
     });
-    if (!input || !output?.endsWith('.png') || rest.length || statSync(input).size > 2_000_000)
+    if (
+        !input ||
+        !output ||
+        !/\.(?:png|exr)$/.test(output) ||
+        rest.length ||
+        statSync(input).size > 2_000_000
+    )
         throw new Error(
-            'Usage: node scripts/still.mjs FILE.simulation OUTPUT.png [--scene ID --time SECONDS | --take ID --tick N] [--width N --height N --samples N --threads N --denoise]'
+            'Usage: node scripts/still.mjs FILE.simulation OUTPUT.png|OUTPUT.exr [--scene ID --time SECONDS | --take ID --tick N] [--width N --height N --samples N --threads N --denoise --aperture RADIUS --focus DISTANCE]'
         );
     const settings = Object.fromEntries(
         Object.entries(values).map(([k, v]) => [
@@ -195,8 +230,10 @@ async function main() {
     const start = performance.now();
     const project = await new ProjectCompiler().compile(readFileSync(input, 'utf8'));
     const compileMs = performance.now() - start;
-    const { png, report } = renderStill(project, settings);
-    writeFileSync(output, png, { flag: 'wx' });
+    const { png, exr, report } = renderStill(project, settings);
+    const frame = output.endsWith('.exr') ? exr : png;
+    writeFileSync(output, frame, { flag: 'wx' });
+    report.outputBytes = frame.length;
     process.stdout.write(JSON.stringify({ compileMs, ...report }) + '\n');
 }
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) await main();

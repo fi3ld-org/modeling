@@ -1,10 +1,11 @@
 import { check } from './checks.ts';
-import { readExpandedProject } from './project.ts';
+import { parseProject } from './project.ts';
+import { GeneratorCache, type GeneratorPass } from './generators.ts';
 import { buildMesh, type Mesh } from './geometry/index.ts';
 import { booleanMesh, type SolidEngine } from './solid.ts';
 import { randomSource, texturePixels } from './texture.ts';
 import type { Clip, Model, Part, Project, Repeat, Scene, Track, Transform, Vec3 } from './types.ts';
-import { MAX_EXTRA_TRIANGLES, MAX_SHAPE_VERTICES, checkedProject } from './validate.ts';
+import { MAX_EXTRA_TRIANGLES, MAX_SHAPE_VERTICES, checkedCompilation } from './validate.ts';
 import { generateLevels, type MeshLevel, type SkippedLevel } from './levels.ts';
 import { bindSkin, type SkinWeights } from './skin.ts';
 import { validateShapeTopology, type ShapePairs } from './shapes.ts';
@@ -144,8 +145,20 @@ export type CompileOptions = { loadSolids?: SolidEngine; signal?: AbortSignal };
 type Resource<T> = { key: string; value: T };
 type GeometryResource = Resource<CompiledMesh> & { base: Mesh; quality?: string };
 
+function snapshot(input: Project | string, pass: GeneratorPass) {
+    if (typeof input === 'string') return checkedCompilation(parseProject(input), pass);
+    // Snapshot live data before the first await. Only the private generated
+    // mesh recipes can be shared directly. buildMesh copies their buffers.
+    const expanded = checkedCompilation(input, pass);
+    if (!pass.next.models.size) return structuredClone(expanded);
+    const copy = structuredClone({ ...expanded, meshes: input.meshes });
+    for (const { product } of pass.next.models.values()) Object.assign(copy.meshes, product.meshes);
+    return copy;
+}
+
 /** One cache per open document. An invalid edit never replaces any previous resources. */
 export class ProjectCompiler {
+    #generators = new GeneratorCache();
     private meshes = new Map<string, GeometryResource>();
     private textures = new Map<string, Resource<ReturnType<typeof texturePixels>>>();
     private shapePairs?: ShapePairs;
@@ -154,12 +167,8 @@ export class ProjectCompiler {
     private layouts = new Map<string, Resource<ReturnType<typeof layout>>>();
     async compile(input: Project | string, options: CompileOptions = {}): Promise<CompiledProject> {
         options.signal?.throwIfAborted();
-        // Parsed file data already belongs to this job. Live objects need a
-        // private snapshot before the first async geometry operation.
-        const p =
-            typeof input === 'string'
-                ? readExpandedProject(input)
-                : structuredClone(checkedProject(input));
+        const pass: GeneratorPass = { previous: this.#generators, next: new GeneratorCache() };
+        const p = snapshot(input, pass);
         const meshes: CompiledProject['meshes'] = {},
             textures: CompiledProject['textures'] = {},
             scenes: CompiledProject['scenes'] = {};
@@ -171,11 +180,13 @@ export class ProjectCompiler {
         for (const solid of [false, true])
             for (const [name, recipe] of Object.entries(p.meshes)) {
                 if ((recipe.kind === 'solid') !== solid) continue;
+                // Only unchanged, privately generated recipes can retain
+                // identity. Solids still depend on every operand's contents.
                 const key =
-                    JSON.stringify(recipe) +
-                    (recipe.kind === 'solid'
-                        ? JSON.stringify(recipe.pieces.map((x) => p.meshes[x.mesh]))
-                        : '');
+                    recipe.kind === 'solid'
+                        ? JSON.stringify(recipe) +
+                          JSON.stringify(recipe.pieces.map((x) => p.meshes[x.mesh]))
+                        : (pass.next.meshes.get(recipe)?.key ?? JSON.stringify(recipe));
                 const old = this.meshes.get(name);
                 const base =
                     old?.key === key
@@ -233,12 +244,24 @@ export class ProjectCompiler {
             ]),
         ]);
         const layouts = new Map<string, Resource<ReturnType<typeof layout>>>();
+        let borrowed = typeof input === 'string' && pass.next.models.size > 0;
         let count = 0;
         for (const [name, s] of Object.entries(p.scenes)) {
             const { nodes, clips, ...settings } = s;
             const key = JSON.stringify([nodes, clips]);
             const old = this.layoutInputs === shared ? this.layouts.get(name) : undefined;
-            const value = old?.key === key ? old.value : layout(p, s, meshes);
+            const cached = old?.key === key ? old.value : undefined;
+            if (borrowed && !cached) {
+                // Parsed input is private except for generator products.
+                // Detach their mutable keys and transforms only when laying
+                // out a scene that would expose them to the caller.
+                for (const [id, { product }] of pass.next.models) {
+                    p.models[id] = structuredClone(p.models[id]);
+                    if (product.clip) p.clips[id] = structuredClone(product.clip);
+                }
+                borrowed = false;
+            }
+            const value = cached ?? layout(p, s, meshes);
             layouts.set(name, { key, value });
             const built = { ...settings, ...value };
             count += built.nodes.length;
@@ -247,6 +270,7 @@ export class ProjectCompiler {
         }
         const tangents = await attachTangents(p, meshes, this.tangentCache, options.signal);
         options.signal?.throwIfAborted();
+        this.#generators = pass.next;
         this.tangentCache = tangents;
         this.layoutInputs = shared;
         this.layouts = layouts;

@@ -76,6 +76,7 @@ class Batch:
     var repeat_id:String
     var frame:=Transform3D.IDENTITY
     var prototype:Mesh
+    var instance_normals:=false
     var ids := PackedStringArray()
     var transforms:Array[Transform3D] = []
 
@@ -84,6 +85,16 @@ class Batch:
         mesh = n.mesh
         material = n.get("material","")
         repeat_id = source
+
+    # In 4.7.2 Compatibility the vertex shader first composes the MultiMesh
+    # transform, then uses its inverse transpose if the draw node is marked
+    # non-uniform. An exact factor of two keeps that flag set under a moving
+    # uniform anchor. Cancel it on the left of each instance, origin included.
+    # No vertex copies, extra shader or material variants are necessary.
+    func prepare_instances()->void:
+        frame.basis=Basis.from_scale(Vector3(1,2,1))
+        for i in transforms.size():
+            transforms[i]=transforms[i].scaled(Vector3(1,0.5,1))
 
     # Godot decides how to transform normals on the draw node. A stretch
     # present only in an instance can therefore light a curved surface as if
@@ -190,6 +201,31 @@ static func retained_nodes(stage:Dictionary,animated:Dictionary)->Dictionary:
             for key in cue.get(field,[]): keep[key] = true
     return keep
 
+# Forward+ and Mobile compute the node normal matrix before multiplying in
+# the instance. Keep the shared-stretch path outside the verified shader.
+static func supports_instance_normals()->bool:
+    var version:=Engine.get_version_info()
+    return version.hex==0x040702 and version.status=="stable" and RenderingServer.get_current_rendering_method()=="gl_compatibility"
+
+static func uniform_scale(n:Dictionary)->bool:
+    if not n.has("scale"):return true
+    var s:Array=n.scale
+    return s[0]>0 and s[0]==s[1] and s[1]==s[2]
+
+static func stays_uniform(n:Dictionary,animated:Dictionary)->bool:
+    if not uniform_scale(n):return false
+    var tracks=animated.get(n.id)
+    if tracks!=null and (not tracks is Dictionary or tracks.has("scale")):return false
+    for m in n.get("motion",[]):
+        if m.property=="scale":return false
+    return true
+
+# Face winding is selected per draw. Preserve reflected and singular parts
+# as individual draws, including the whole array if a repeat slot is unsafe.
+static func positive_transform(t:Transform3D)->bool:
+    var determinant:=t.basis.determinant()
+    return t.is_finite() and is_finite(determinant) and determinant>0
+
 # Compiled parents precede their children. Accumulate static transforms only
 # up to the nearest independently moving or visibility-controlled ancestor.
 static func plan_batches(
@@ -207,6 +243,8 @@ static func plan_batches(
     var limited:=lights>int(ProjectSettings.get_setting("rendering/limits/opengl/max_lights_per_object",8))
     var anchors := {"":""}
     var offsets := {"":Transform3D.IDENTITY}
+    var uniform_ancestors:={}
+    if supports_instance_normals():uniform_ancestors[""]=true
     var active := {}
     var groups:Array[Batch] = []
     for n in stage.nodes:
@@ -218,6 +256,7 @@ static func plan_batches(
         if parents.has(id):
             anchors[id] = id if pinned else anchors[parent]
             offsets[id] = Transform3D.IDENTITY if pinned else offsets[parent] * transform_of(n)
+            if uniform_ancestors.has(parent) and stays_uniform(n,animated):uniform_ancestors[id]=true
             continue
         if pinned or not n.has("mesh"): continue
         # Preserve per-object transparency sorting and shader-specific culling and shadows.
@@ -238,20 +277,31 @@ static func plan_batches(
             if limited and not (mat is BaseMaterial3D and mat.shading_mode==BaseMaterial3D.SHADING_MODE_UNSHADED):continue
             var anchor:String = anchors[parent]
             local = offsets[parent] * local
+            if not positive_transform(local):continue
             var center:Vector3 = local * meshes[n.mesh].get_aabb().get_center()
             var cell:Vector3 = (center / CELL_SIZE + Vector3.ONE * 0.5).floor()
-            var key := [anchor,n.mesh,style,cell,stretch_key(local.basis)]
+            var key := [anchor,n.mesh,style,cell]
+            # A changing anchor scale can cancel the draw stretch. Meshes with
+            # authored screen-error thresholds retain their existing LOD groups.
+            var mixed:bool=uniform_ancestors.has(anchor) and not meshes[n.mesh].has_meta("levels")
+            if not mixed:key.append(stretch_key(local.basis))
             if not active.has(key) or active[key].ids.size() == BATCH_LIMIT:
                 active[key] = Batch.new(anchor,n,"")
                 groups.append(active[key])
             batch = active[key]
+            if mixed and (not uniform_ancestors.has(parent) or not uniform_scale(n)):
+                batch.instance_normals=true
         batch.ids.append(id)
         batch.transforms.append(local)
     var result:Array[Batch] = []
     var cache:={"shapes":{},"vertices":0}
     for batch in groups:
         if batch.ids.size()<2 and batch.repeat_id.is_empty():continue
-        if batch.prepare_frame() or batch.prepare_repeat(meshes[batch.mesh],cache):result.append(batch)
+        if not batch.repeat_id.is_empty() and not batch.transforms.all(positive_transform):continue
+        if batch.instance_normals:
+            batch.prepare_instances()
+            result.append(batch)
+        elif batch.prepare_frame() or batch.prepare_repeat(meshes[batch.mesh],cache):result.append(batch)
     return result
 
 static func create(n:Dictionary,mesh:Mesh,mat:Material,gravity:float) -> Node3D:

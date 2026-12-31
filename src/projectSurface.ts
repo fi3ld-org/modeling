@@ -5,6 +5,12 @@ import { editProject, emptyProject } from './project.ts';
 import { compileProject, type CompileOptions } from './compile.ts';
 import { texturePixels } from './texture.ts';
 import {
+    transferSkin,
+    validateTransferSkinOptions,
+    type TransferSkinOptions,
+    type TransferSkinReport,
+} from './skin/transfer.ts';
+import {
     bakeSurface,
     validateBakeOptions,
     type BakeDiagnostics,
@@ -21,6 +27,13 @@ import {
 } from './geometry/conform.ts';
 
 export type SurfaceEdit =
+    | {
+          op: 'transferSkin';
+          from: string;
+          to: string;
+          preserve?: boolean;
+          options?: TransferSkinOptions;
+      }
     | {
           op: 'bakeSurface';
           id: string;
@@ -41,6 +54,7 @@ export type SurfaceEdit =
 
 export type EditStep = Edit | SurfaceEdit;
 export type SurfaceResult =
+    | { op: 'transferSkin'; id: string; diagnostics: TransferSkinReport }
     | { op: 'conform'; id: string; diagnostics: ConformReport }
     | {
           op: 'photoMaps' | 'bakeSurface';
@@ -53,7 +67,12 @@ export type SurfaceResult =
       };
 
 function isSurface(edit: EditStep): edit is SurfaceEdit {
-    return edit?.op === 'bakeSurface' || edit?.op === 'conform' || edit?.op === 'photoMaps';
+    return (
+        edit?.op === 'bakeSurface' ||
+        edit?.op === 'conform' ||
+        edit?.op === 'photoMaps' ||
+        edit?.op === 'transferSkin'
+    );
 }
 
 // Build only the two rest surfaces and their operands. A measurement should
@@ -88,6 +107,25 @@ async function makeAsset(
     step: SurfaceEdit,
     options: CompileOptions
 ): Promise<{ put: Edit; result: SurfaceResult }> {
+    if (step.op === 'transferSkin') {
+        only(step, 'op from to preserve options', 'skin transfer');
+        const { from, to, preserve = false } = step;
+        id(from);
+        id(to);
+        check(from !== to, 'choose a different skin recipient');
+        check(typeof preserve === 'boolean', 'skin transfer preservation');
+        if ('options' in step) validateTransferSkinOptions(step.options);
+        const donor = reference(from, p.skins ?? {}, 'skin donor');
+        const current = p.skins?.[to];
+        check(!current || preserve, 'use preserve:true to keep existing skin paint');
+        const { source, target } = await meshPair(p, from, to, options);
+        options.signal?.throwIfAborted();
+        const { binding, report } = transferSkin(source, target, donor, step.options, current);
+        return {
+            put: { op: 'skin', id: to, value: binding },
+            result: { op: step.op, id: to, diagnostics: report },
+        };
+    }
     const { op, id: key, from } = step;
     id(key);
     id(from);

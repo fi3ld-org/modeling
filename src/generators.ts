@@ -1,9 +1,9 @@
 import { check, dictionary, id, only, record, reference, without } from './checks.ts';
 import { generateField, validateField, type Field } from './fields/index.ts';
-import { bakeSurf, type Surf } from './surf/index.ts';
-import { bakeParticles, type Particles } from './particles/index.ts';
+import { bakeSurf, validateSurf, type Surf } from './surf/index.ts';
+import { bakeParticles, validateParticles, type Particles } from './particles/index.ts';
 import type { Clip, Model, Part, Project } from './types.ts';
-import type { Geometry } from './geometry/types.ts';
+import type { Geometry, MeshEstimate } from './geometry/types.ts';
 
 /** Local ids are stable within a model. A generated clip and its mesh names
  * live in the file namespace, so colliding definitions are never overwritten. */
@@ -18,7 +18,7 @@ type Product = {
     clip?: Clip;
     diagnostics: object;
 };
-function generate(p: Project, name: string, recipe: Generator): Product {
+function generate(p: Project, name: string, recipe: Generator, cached?: Product): Product {
     id(name);
     record(recipe, 'model generator');
     check(!Object.hasOwn(recipe, 'id'), 'the model names its generator');
@@ -26,17 +26,45 @@ function generate(p: Project, name: string, recipe: Generator): Product {
         case 'field': {
             const field = without(recipe, 'kind');
             validateField(field, p);
-            return generateField(field);
+            return cached ?? generateField(field);
         }
         case 'surf': {
-            return bakeSurf({ ...without(recipe, 'kind'), id: name });
+            const surf = { ...without(recipe, 'kind'), id: name };
+            if (!cached) return bakeSurf(surf);
+            validateSurf(surf);
+            return cached;
         }
         case 'particles': {
-            return bakeParticles({ ...without(recipe, 'kind'), id: name });
+            const particles = { ...without(recipe, 'kind'), id: name };
+            if (!cached) return bakeParticles(particles);
+            validateParticles(particles);
+            return cached;
         }
         default:
             throw new Error('Invalid simulation generator kind');
     }
+}
+
+/** Staged privately by one compiler, replaced only on a successful compile. */
+export class GeneratorCache {
+    readonly models = new Map<string, { recipe: Generator; product: Product; cost: number }>();
+    readonly meshes = new WeakMap<Geometry, { key: string; cost: MeshEstimate }>();
+}
+export type GeneratorPass = { previous: GeneratorCache; next: GeneratorCache };
+
+// Compare the bounded JSON data itself with a private snapshot. A live
+// client's toJSON can hide edits and JSON strings lose signed zero.
+function sameRecipe(a: unknown, b: unknown): boolean {
+    if (Object.is(a, b)) return true;
+    if (!a || !b || typeof a !== 'object' || typeof b !== 'object') return false;
+    if (Array.isArray(a) !== Array.isArray(b)) return false;
+    const left = a as Record<string, unknown>,
+        right = b as Record<string, unknown>;
+    const keys = Object.keys(left);
+    return (
+        keys.length === Object.keys(right).length &&
+        keys.every((k) => Object.hasOwn(right, k) && sameRecipe(left[k], right[k]))
+    );
 }
 
 function install(target: Project, name: string, product: Product) {
@@ -57,7 +85,7 @@ function install(target: Project, name: string, product: Product) {
 
 /** Expand into a private view, leaving the editable document in recipe form.
  * Every result still passes the normal node, rig, clip and geometry budgets. */
-export function expandGenerators(p: Project) {
+export function expandGenerators(p: Project, pass?: GeneratorPass) {
     const names = dictionary(p.models, 128, 'models').filter((k) =>
         Object.hasOwn(p.models[k] ?? {}, 'generator')
     );
@@ -77,10 +105,17 @@ export function expandGenerators(p: Project) {
         only(model, 'nodes clips generator', 'generated model');
         dictionary(model.nodes, 512, 'generator overrides');
         if (model.clips !== undefined) check(Array.isArray(model.clips), 'generator clip list');
-        const product = generate(p, name, model.generator!);
-        remaining -= JSON.stringify(product).length;
+        const recipe = model.generator!;
+        const last = pass?.previous.models.get(name);
+        const match = last && sameRecipe(last.recipe, recipe) ? last : undefined;
+        // Even a hit validates the recipe against today's prototypes, then
+        // reapplies overrides and namespace checks and charges the full cost.
+        const product = generate(p, name, recipe, match?.product);
+        const cost = match?.cost ?? JSON.stringify(product).length;
+        remaining -= cost;
         check(remaining >= 0, 'generated geometry budget');
         install(target, name, product);
+        pass?.next.models.set(name, match ?? { recipe: structuredClone(recipe), product, cost });
     }
     return target;
 }

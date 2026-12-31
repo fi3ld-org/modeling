@@ -79,7 +79,8 @@ func check_main()->void:
 
 func check_motion()->void:
     stage.enter("moving",false)
-    expect(stage.batches==12 and stage.batched_parts==24,"separate moving anchors and stretches")
+    var mixed:=Geometry.supports_instance_normals()
+    expect(stage.batches==(6 if mixed else 12) and stage.batched_parts==24,"separate moving anchors")
     for key in ["slide","spin","gate","arch","base","pilot","solo","trigger","pulley","look","lamp"]:
         expect(stage.parts.has(key),"retained target "+key)
     expect(not Observation.info(stage,"gate/rack@0/right").visible,"hidden parent")
@@ -93,25 +94,83 @@ func check_motion()->void:
     # The headless renderer returns identity for every GPU transform readback.
     # Test the matrices and exact slot order passed to set_instance_transform.
     var planned:={}
-    for batch in Geometry.plan_batches(stage.stage,{"solo":true,"slide":true},stage.styles,stage.meshes):
+    var animated:={"solo":{"rotation":true},"slide":{"position":true}}
+    for batch in Geometry.plan_batches(stage.stage,animated,stage.styles,stage.meshes):
         planned[batch.ids[0]]=batch
     for draw in draws():
         if not draw.has_meta("batch_ids"):continue
         var ids:PackedStringArray=draw.get_meta("batch_ids")
-        expect(ids.size()==2,"moving group size")
+        expect(ids.size()==(4 if mixed else 2),"moving group size")
         var anchor:String=ids[0].get_slice("/",0)
         expect(draw.get_parent()==stage.parts[anchor],"anchor "+anchor)
         var group=planned[ids[0]]
         expect(ids==group.ids,"instance order "+anchor)
-        expect(not draw.transform.basis.is_conformal(),"stretch must remain on draw node")
+        expect(not draw.global_transform.basis.is_conformal(),"stretch must remain on draw node")
+        expect(group.instance_normals==mixed,"instance normal matrix path")
         for i in ids.size():
             var key:String=ids[i]
-            expect(group.transforms[i].basis.is_conformal(),"non-uniform instance normals")
+            if not mixed:expect(group.transforms[i].basis.is_conformal(),"non-uniform instance normals")
             var model:Transform3D=draw.global_transform*group.transforms[i]
             var wanted:Transform3D=stage.transform_for(key)
             expect(model.is_equal_approx(wanted),"composed transform "+key+" got "+str(model)+" expected "+str(wanted))
+            var normal:=(model.basis.inverse().transposed()*Vector3.ONE).normalized()
+            var expected:=(wanted.basis.inverse().transposed()*Vector3.ONE).normalized()
+            expect(normal.distance_to(expected)<0.00001,"composed normal "+key)
             expect(draw.is_visible_in_tree()==Observation.info(stage,key).visible,"batch visibility "+key)
     masks("spin/rack@1",["spin/rack@1/left","spin/rack@1/right"])
+
+func check_stretches()->void:
+    # The LOD marker prevents merging distinct scales, which gives identical
+    # source geometry drawn individually for a control pick at every bead.
+    stage.meshes.ball.set_meta("levels",{})
+    stage.enter("stretches",false)
+    expect(stage.batches==0 and draws().size()==34,"LOD grouping")
+    var pixels:=[]
+    var size:Vector2=stage.camera.get_viewport().get_visible_rect().size
+    for key in stage.spec:
+        var pixel:Array=Observation.info(stage,key).pixel
+        pixels.append([pixel[0]/size.x,pixel[1]/size.y])
+    var control:=Observation.picks(stage,pixels)
+    for i in control.size():expect(control[i].get("node")==stage.spec.keys()[i],"control pick")
+    stage.meshes.ball.remove_meta("levels")
+    stage.enter("stretches",false)
+    expect(Observation.picks(stage,pixels)==control,"exact hit IDs, normals, triangles and positions")
+    if Engine.get_version_info().string.begins_with("4.7.2.stable") and RenderingServer.get_current_rendering_method()=="gl_compatibility":
+        expect(Geometry.supports_instance_normals(),"compatibility regression")
+    if not Geometry.supports_instance_normals():
+        expect(stage.batches==0,"unsupported renderer fallback")
+        return
+    expect(stage.batches==2 and stage.batched_parts==34,"32+2 mixed slots")
+    for draw in draws():
+        expect(draw.multimesh.mesh==stage.meshes.ball,"unexpected shape copy")
+        var ids:PackedStringArray=draw.get_meta("batch_ids")
+        masks(ids[0],[ids[0]])
+        masks(ids[-1],[ids[-1]])
+
+func check_exclusions()->void:
+    var root_part:={"id":"root"}
+    var pivot:={"id":"pivot","parent":"root"}
+    var left:={"id":"left","parent":"pivot","mesh":"cube","scale":[1,2,1]}
+    var right:={"id":"right","parent":"pivot","mesh":"cube","scale":[2,1,1]}
+    var sample:={"camera":{},"nodes":[root_part,pivot,left,right]}
+    var animate:={"pivot":{"scale":true}}
+    expect(Geometry.plan_batches(sample,animate,{},stage.meshes).is_empty(),"clip scale")
+    pivot.motion=[{"property":"scale"}]
+    expect(Geometry.plan_batches(sample,{}, {},stage.meshes).is_empty(),"procedural scale")
+    pivot.motion=[{"property":"rotation"}]
+    root_part.scale=[1,0.5,1]
+    expect(Geometry.plan_batches(sample,{}, {},stage.meshes).is_empty(),"ancestor cancels draw stretch")
+    sample.nodes=[left,right]
+    left.erase("parent")
+    right.erase("parent")
+    left.scale=[-2,1,1]
+    expect(Geometry.plan_batches(sample,{}, {},stage.meshes).is_empty(),"reflected leaf")
+    left.scale=[0,1,1]
+    expect(Geometry.plan_batches(sample,{}, {},stage.meshes).is_empty(),"singular leaf")
+    left.scale=[-2,1,1]
+    left.id="slot@0"
+    right.id="slot@1"
+    expect(Geometry.plan_batches(sample,{}, {},stage.meshes).is_empty(),"reflected repeat")
 
 func check_special()->void:
     stage.enter("special",false)
@@ -192,6 +251,8 @@ func _physics_process(_dt:float)->bool:
         stage.enter("main",false)
         check_main()
         check_motion()
+        check_stretches()
+        check_exclusions()
         check_special()
         stage.enter("lamps",false)
         expect(stage.batched_parts==2 and stage.parts.has("a") and stage.parts.has("b"),"object light limit")

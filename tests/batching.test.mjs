@@ -122,6 +122,22 @@ function fixture() {
             left: { ...stone, repeat: twisted, position: [0, -1.5, 0] },
         },
     };
+    // Same material and cell, but 34 different scales and rotations. Match
+    // each pick against the same surface drawn as a standalone MeshInstance.
+    p.scenes.stretches = {
+        camera,
+        nodes: Object.fromEntries(
+            Array.from({ length: 34 }, (_, i) => [
+                'bead' + i,
+                {
+                    ...stone,
+                    position: [(i % 7) - 3, Math.floor(i / 7) - 2, 0],
+                    rotation: [0.18 * i, -0.07 * i, 0.02 * i],
+                    scale: [1 + i * 0.02, 1 - i * 0.014, 1 + i * 0.007],
+                },
+            ])
+        ),
+    };
     p.materials.flat = { color: '#aa7733', unlit: true };
     p.scenes.lamps = {
         camera,
