@@ -775,6 +775,12 @@ throw completes even when the remaining time expires during its arc.
 Set `pickups.onMap` to show remaining collectibles on authored roads.
 See [delivery checks](tests/delivery.test.mjs).
 
+The [route canvas](godot/route_canvas.gd) retains draw commands for the map,
+gauges and labels. It reuses one child per position in the drawing order,
+so moving a marker can update its transform without creating new geometry.
+Changes to a shape, style or label redraw that item. Hidden entries are
+available to the next layout and all entries leave with the story overlay.
+
 A title, dialogue or ending can use a texture ID for `titleArt`. Keep the
 title text too. A named lighting look can animate direction, fog, sky,
 horizon and ground in addition to lamp and material changes. Use compatible

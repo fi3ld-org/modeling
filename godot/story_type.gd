@@ -57,9 +57,12 @@ func measure(line:String,px:float,font:Font)->float:
 func fit(line:String,px:float,font:Font,width:float)->int:
     return maxi(10,roundi(px*minf(1.0,width/maxf(1.0,measure(line,px,font)))))
 
+func text_origin(line:String,x:float,y:float,fs:int,font:Font,center:bool)->Vector2:
+    return Vector2(x-measure(line,fs,font)*0.5 if center else x,y+font.get_ascent(fs)).round()
+
 func text_line(line:String,x:float,y:float,px:float,font:Font,tint:Color,center:=true,shadow:=true)->void:
     var fs:=roundi(px)
-    var point:=Vector2(x-measure(line,fs,font)*0.5 if center else x,y+font.get_ascent(fs)).round()
+    var point:=text_origin(line,x,y,fs,font,center)
     if shadow:draw_string(font,point+Vector2(0,2),line,HORIZONTAL_ALIGNMENT_LEFT,-1,fs,Color(0.05,0.03,0.02,0.5*tint.a))
     draw_string(font,point,line,HORIZONTAL_ALIGNMENT_LEFT,-1,fs,tint)
 
@@ -86,8 +89,11 @@ func spaced(line:String,x:float,y:float,px:int,width:float,center:=true)->void:
         text_line(ch,x,y,px,body,accent,false)
         x+=measure(ch,px,body)+gap
 
-func spark(p:Vector2,r:float,tint:Color)->void:
+func rays(p:Vector2,r:float)->PackedVector2Array:
     var points:=PackedVector2Array()
     for i in 8:
         points.append(p+Vector2.UP.rotated(i*TAU/8.0)*r*(1.0 if i%2==0 else 0.28))
-    draw_colored_polygon(points,tint)
+    return points
+
+func spark(p:Vector2,r:float,tint:Color)->void:
+    draw_colored_polygon(rays(p,r),tint)

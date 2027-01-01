@@ -1,6 +1,8 @@
 extends "res://story_type.gd"
 
 const RouteUI=preload("res://route_ui.gd")
+const RouteCanvas=preload("res://route_canvas.gd")
+var ink:=RouteCanvas.new()
 
 # Game content, including its text, lives on a separate canvas layer. The
 # overlay uses the same authored IDs as take playback and never reads input
@@ -24,6 +26,8 @@ var has_points:=false
 var paint_at:=-1.0
 
 func bind(source)->void:
+    ink.show_behind_parent=true
+    add_child(ink)
     story=source
     story.changed.connect(refresh)
     accent=Color(story.cfg.get("accent","#ffce82"))
@@ -45,13 +49,25 @@ func refresh()->void:
         hits.clear()
         pressed=""
         finger=-2
-    has_points=story.route!=null or options.values().any(func(a):return a.has("at") or a.has("node"))
+    has_points=options.values().any(func(a):return a.has("at") or a.has("node"))
     queue_redraw()
 
 func advance()->void:
     if not visible or not story:return
     if get_viewport_rect().size!=size:queue_redraw()
-    elif has_points and not story.paused and paint_at!=story.host.elapsed:queue_redraw()
+    elif not story.paused and paint_at!=story.host.elapsed:
+        if has_points:queue_redraw()
+        elif story.route:paint_route()
+
+func paint_route()->void:
+    paint_at=story.host.elapsed
+    delivery_area=Rect2()
+    ink.begin()
+    RouteUI.paint(self)
+    ink.finish()
+
+func route_spark(p:Vector2,r:float,tint:Color)->void:
+    ink.polygon(p,rays(Vector2.ZERO,r),tint)
 
 func picked(p:Vector2)->String:
     var best:=""
@@ -350,7 +366,8 @@ func _draw()->void:
     for key in options:
         var a:Dictionary=options[key]
         if not a.has("node") and not a.has("at") and not a.has("dock"):items.append(key)
-    if story.route and not story.paused:RouteUI.paint(self)
+    ink.visible=story.route!=null and not story.paused
+    if ink.visible:paint_route()
     elif page.get("layout") in ["title","dialog","end"]:menu(page,items)
     else:scene_text(page,items)
     for key in options:

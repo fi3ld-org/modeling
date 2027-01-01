@@ -32,6 +32,7 @@ export const playerFiles = Object.freeze([
     'lighting.gd',
     'story.gd',
     'route.gd',
+    'route_canvas.gd',
     'route_ui.gd',
     'story_stage.gd',
     'story_ui.gd',

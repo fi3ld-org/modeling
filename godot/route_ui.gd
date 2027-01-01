@@ -9,24 +9,16 @@ const MINT:=Color("#94efd0")
 const RED:=Color("#ff7659")
 const GOLD:=Color("#ffcc52")
 
-static func plaque(ui,rect:Rect2,radius:float,color:Color)->void:
-    var box:=StyleBoxFlat.new()
-    box.set_corner_radius_all(roundi(radius))
-    box.bg_color=color
-    box.shadow_color=Color(0.0,0.042,0.066,0.18)
-    box.shadow_offset=Vector2(0,3)
-    box.shadow_size=3
-    ui.draw_style_box(box,rect)
-
 static func line(ui,text:String,p:Vector2,px:float,width:float,tint:Color)->void:
     var fs:int=ui.fit(text,px,ui.body,maxf(1.0,width))
-    ui.text_line(text,p.x,p.y-ui.body.get_height(fs)*0.5,fs,ui.body,tint,true,false)
+    var pos:Vector2=ui.text_origin(text,p.x,p.y-ui.body.get_height(fs)*0.5,fs,ui.body,true)
+    ui.ink.label(pos,ui.body,text,fs,tint)
 
 static func arrow(ui,center:Vector2,angle:float,r:float,tint:Color)->void:
     var shape:=PackedVector2Array()
     for corner in [Vector2(0,-1),Vector2(0.82,0.74),Vector2(0,0.4),Vector2(-0.82,0.74)]:
-        shape.append(center+corner.rotated(angle)*r)
-    ui.draw_colored_polygon(shape,tint)
+        shape.append(corner*r)
+    ui.ink.polygon(center,shape,tint,angle)
 
 static func chart(ui,r,center:Vector2,w:float)->void:
     var span:Vector2=r.map_bounds.size
@@ -34,11 +26,11 @@ static func chart(ui,r,center:Vector2,w:float)->void:
     var origin:Vector2=center-r.map_bounds.get_center()*factor
     var corner:=Vector2.ONE*(w*0.5-7)
     var box:=Rect2(center-Vector2.ONE*w*0.5,Vector2.ONE*w)
-    plaque(ui,box,w*0.15,PANE)
+    ui.ink.plaque(box,w*0.15,PANE)
     for path in r.map_lines:
         var line_points:=PackedVector2Array()
         for point in path:line_points.append(origin+point*factor)
-        ui.draw_polyline(line_points,Color(0.9,0.93,0.84,0.47),maxf(2,w*0.03),true)
+        ui.ink.polyline(line_points,Color(0.9,0.93,0.84,0.47),maxf(2,w*0.03))
     # Pickup hints are authored. Never reveal a hidden objective by default.
     if r.config.get("pickups",{}).get("onMap",false):
         var radius:=clampf(w*0.026,1.9,4.0)
@@ -46,15 +38,15 @@ static func chart(ui,r,center:Vector2,w:float)->void:
             var pos:Vector3=marker.global_position
             var point:Vector2=origin+Vector2(pos.x,pos.z)*factor
             if not box.grow(-radius-2).has_point(point):continue
-            ui.draw_circle(point,radius+1.25,INK,true,-1,true)
-            ui.spark(point,radius*1.35,PAPER)
+            ui.ink.circle(point,radius+1.25,INK)
+            ui.route_spark(point,radius*1.35,PAPER)
     var p:Vector3=ui.story.host.game.actor.position
     var here:Vector2=(origin+Vector2(p.x,p.z)*factor).clamp(center-corner,center+corner)
     var target:Vector2=(origin+Vector2(r.target.x,r.target.z)*factor).clamp(center-corner,center+corner)
     var yaw:float=ui.story.host.game.subject.rotation.y
-    ui.draw_circle(target,7*ui.unit,INK,true,-1,true)
-    ui.draw_circle(target,5*ui.unit,ui.accent,true,-1,true)
-    ui.draw_circle(here,9.5*ui.unit,INK,true,-1,true)
+    ui.ink.circle(target,7*ui.unit,INK)
+    ui.ink.circle(target,5*ui.unit,ui.accent)
+    ui.ink.circle(here,9.5*ui.unit,INK)
     arrow(ui,here,-yaw,7.5*ui.unit,MINT)
 
 # The boom trails the player. A destination can already be behind the
@@ -87,11 +79,11 @@ static func waypoint(ui,r,u:float,top:float,bottom:float,compact:=false)->void:
         screen.y+=sin(ui.story.age*4.0)*3*u
     if near and not slow and hold<=0.0:return
     var radius:=18.0*u
-    ui.draw_circle(screen,radius+2*u,PANE,true,-1,true)
-    ui.draw_circle(screen,radius,tint,true,-1,true)
+    ui.ink.circle(screen,radius+2*u,PANE)
+    ui.ink.circle(screen,radius,tint)
     if hold>0 and near and not r.too_fast:
         var a:=clampf(r.waiting/hold,0.001,1.0)
-        ui.draw_arc(screen,radius*0.7,-PI*0.5,TAU*a-PI*0.5,32,INK,4*u,true)
+        ui.ink.arc(screen,radius*0.7,-PI*0.5,TAU*a-PI*0.5,32,INK,4*u)
     else:
         arrow(ui,screen,angle,radius*0.6,INK)
     var text:String=r.config.get("slow","!") if slow else "%d m"%maxi(0,roundi(r.distance))
@@ -101,7 +93,7 @@ static func waypoint(ui,r,u:float,top:float,bottom:float,compact:=false)->void:
         var side:=1.0 if screen.x<center.x else -1.0
         w=minf(w,center.x-ui.margin-26*u)
         base=screen+Vector2.RIGHT*side*(26*u+w*0.5)
-    plaque(ui,Rect2(base-Vector2(w*0.5,11*u),Vector2(w,22*u)),10*u,PANE)
+    ui.ink.plaque(Rect2(base-Vector2(w*0.5,11*u),Vector2(w,22*u)),10*u,PANE)
     line(ui,text,base,13*u,w-10*u,RED if slow else PAPER)
 
 # A double chevron links the action with its score. Pickups keep their star.
@@ -109,7 +101,7 @@ static func express_mark(ui,center:Vector2,u:float,tint:Color)->void:
     for i in 2:
         var stem:=center+Vector2.RIGHT*7.0*(i-1)*u
         var tip:=stem+Vector2.RIGHT*6*u
-        ui.draw_polyline(PackedVector2Array([stem-Vector2.DOWN*6*u,tip,stem+Vector2.DOWN*6*u]),tint,2.7*u,true)
+        ui.ink.polyline(PackedVector2Array([stem-Vector2.DOWN*6*u,tip,stem+Vector2.DOWN*6*u]),tint,2.7*u)
 
 # Fit the actual authored label, including localized text and substitutions.
 # At the smallest type size truncate within the pill instead of overflowing.
@@ -137,12 +129,12 @@ static func action_pill(ui,r,rect:Rect2,progress:float,label:String)->void:
         var light:=bg.srgb_to_linear().get_luminance()
         if light>0.15:fg=INK if light>0.28 else Color.BLACK
         var glow:float=0.2+0.12*sin(ui.story.age*6.0)
-        plaque(ui,rect.grow(3),h*0.5+3,Color(ui.accent,glow))
-    plaque(ui,rect,h*0.5,bg)
-    ui.draw_circle(key,h*0.35,INK,true,-1,true)
+        ui.ink.plaque(rect.grow(3),h*0.5+3,Color(ui.accent,glow))
+    ui.ink.plaque(rect,h*0.5,bg)
+    ui.ink.circle(key,h*0.35,INK)
     if not ready:
-        ui.draw_circle(key,h*0.35,Color(PAPER,0.22),false,2,true)
-        ui.draw_arc(key,h*0.35,-PI*0.5,TAU*progress-PI*0.5,40,ui.accent,2,true)
+        ui.ink.circle(key,h*0.35,Color(PAPER,0.22),2)
+        ui.ink.arc(key,h*0.35,-PI*0.5,TAU*progress-PI*0.5,40,ui.accent,2)
     line(ui,"E",key,h*0.39,h*0.5,PAPER)
     var arrow_width:=h*0.72 if rect.size.x>h*3.1 else h*0.32
     var room:=rect.size.x-h-arrow_width
@@ -157,10 +149,10 @@ static func delivered(ui,r,rect:Rect2,label:String)->void:
     var h:=rect.size.y
     var center:=rect.get_center()
     var check_at:=Vector2(rect.position.x+0.55*h,center.y)
-    plaque(ui,rect,h*0.5,tint)
+    ui.ink.plaque(rect,h*0.5,tint)
     var pulse:=sin((1.0-float(r.flash))*PI)
-    ui.draw_circle(check_at,h*(0.32+0.04*pulse),INK,true,-1,true)
-    ui.draw_polyline(PackedVector2Array([check_at+Vector2(-0.15,0)*h,check_at+Vector2(-0.05,0.11)*h,check_at+Vector2(0.16,-0.12)*h]),tint,h*0.065,true)
+    ui.ink.circle(check_at,h*(0.32+0.04*pulse),INK)
+    ui.ink.polyline(PackedVector2Array([check_at+Vector2(-0.15,0)*h,check_at+Vector2(-0.05,0.11)*h,check_at+Vector2(0.16,-0.12)*h]),tint,h*0.065)
     var streak:=quick and rect.size.x>h*3.1
     var trail:=h*0.76 if streak else h*0.32
     var room:=rect.size.x-h-trail
@@ -169,8 +161,8 @@ static func delivered(ui,r,rect:Rect2,label:String)->void:
         express_mark(ui,Vector2(rect.end.x-h*0.45,center.y),h/47.0,INK)
         if pulse<0.12:return
         var flare:=Vector2(rect.end.x-h*0.32,rect.position.y-h*0.20*pulse)
-        ui.spark(flare,h*0.20*pulse,GOLD)
-        ui.spark(flare-Vector2(0.36,-0.08)*h,h*0.13*pulse,PAPER)
+        ui.route_spark(flare,h*0.20*pulse,GOLD)
+        ui.route_spark(flare-Vector2(0.36,-0.08)*h,h*0.13*pulse,PAPER)
 
 # Keep the action on the bottom edge between map and speed. On a narrow
 # screen move it above both instruments, maintaining a 44px touch height.
@@ -211,28 +203,28 @@ static func score(ui,r,left:float,y:float,u:float,express:bool)->float:
         var t:=maxi(0,ceili(r.seconds-0.000001))
         var clock:="%d:%02d"%[t/60,t%60]
         var shade:Color=RED if t<=10 else PAPER
-        plaque(ui,Rect2(row_x,row_y,86*u,32*u),16*u,shade)
+        ui.ink.plaque(Rect2(row_x,row_y,86*u,32*u),16*u,shade)
         var at:=Vector2(row_x+17*u,row_y+16*u)
-        ui.draw_arc(at,7*u,0,TAU,24,INK,1.7*u,true)
-        ui.draw_line(at,at+Vector2.UP*5*u,INK,1.8*u,true)
-        ui.draw_line(at,at+Vector2.RIGHT*4*u,INK,1.8*u,true)
+        ui.ink.arc(at,7*u,0,TAU,24,INK,1.7*u)
+        ui.ink.segment(at,at+Vector2.UP*5*u,INK,1.8*u)
+        ui.ink.segment(at,at+Vector2.RIGHT*4*u,INK,1.8*u)
         line(ui,clock,Vector2(row_x+53*u,row_y+16*u),17*u,49*u,INK)
         row_x+=86*u+gap
     if r.config.has("pickups"):
         var n:="%d/%d"%[r.collected,r.config.pickups.nodes.size()]
-        plaque(ui,Rect2(row_x,row_y,75*u,32*u),16*u,PANE)
-        ui.spark(Vector2(row_x+16*u,row_y+16*u),10*u,GOLD)
+        ui.ink.plaque(Rect2(row_x,row_y,75*u,32*u),16*u,PANE)
+        ui.route_spark(Vector2(row_x+16*u,row_y+16*u),10*u,GOLD)
         line(ui,n,Vector2(row_x+46*u,row_y+16*u),15*u,43*u,PAPER)
         row_x+=75*u+gap
     if express and r.express_count>0:
         var fresh:bool=r.flash>0 and r.notice=="express"
-        plaque(ui,Rect2(row_x,row_y,57*u,32*u),16*u,GOLD if fresh else PANE)
+        ui.ink.plaque(Rect2(row_x,row_y,57*u,32*u),16*u,GOLD if fresh else PANE)
         express_mark(ui,Vector2(row_x+17*u,row_y+16*u),u,INK if fresh else GOLD)
         line(ui,str(r.express_count),Vector2(row_x+39*u,row_y+16*u),16*u,24*u,INK if fresh else PAPER)
         row_x+=57*u+gap
     if r.flash>0 and r.gain!=0 and not (express and r.notice in ["stop","express"]):
         var label:=("+" if r.gain>0 else "")+String.num(r.gain,2)+" s"
-        plaque(ui,Rect2(row_x,row_y,63*u,32*u),16*u,MINT if r.gain>0 else RED)
+        ui.ink.plaque(Rect2(row_x,row_y,63*u,32*u),16*u,MINT if r.gain>0 else RED)
         line(ui,label,Vector2(row_x+31.5*u,row_y+16*u),16*u,56*u,INK)
     return row_y+32*u
 
@@ -257,10 +249,10 @@ static func paint(ui)->void:
         left=ui.margin
         tw=size.x-left*2.0
     var h:=maxf(40*u,36)
-    plaque(ui,Rect2(left,top,tw,h),h*0.5,PANE)
+    ui.ink.plaque(Rect2(left,top,tw,h),h*0.5,PANE)
     var count:="%d/%d"%[mini(r.completed+1,r.config.stops.size()),r.config.stops.size()]
     var badge:=Vector2(left+32*u,top+h*0.5)
-    plaque(ui,Rect2(left+4*u,top+4*u,55*u,h-8*u),h*0.5,ui.accent)
+    ui.ink.plaque(Rect2(left+4*u,top+4*u,55*u,h-8*u),h*0.5,ui.accent)
     line(ui,count,badge,15*u,47*u,INK)
     var floor_y:float=size.y-ui.bottom_edge
     var safe:=floor_y-top-h
@@ -281,17 +273,17 @@ static func paint(ui)->void:
         var d=game.drive
         gauge=Vector2(maxf(side.x,84*u),side.y+84*u)
         var center:=Vector2(size.x-ui.margin-42*u,floor_y-side.y-42*u)
-        ui.draw_circle(center,40*u,PANE,true,-1,true)
+        ui.ink.circle(center,40*u,PANE)
         var arc:=4.8*clampf(game.speed_ratio,0.001,1.0)
-        ui.draw_arc(center,35*u,2.31,7.11,45,Color(1,1,1,0.15),4*u,true)
-        ui.draw_arc(center,35*u,2.31,2.31+arc,45,MINT if d.boost else ui.accent,4*u,true)
+        ui.ink.arc(center,35*u,2.31,7.11,45,Color(1,1,1,0.15),4*u)
+        ui.ink.arc(center,35*u,2.31,2.31+arc,45,MINT if d.boost else ui.accent,4*u)
         line(ui,str(roundi(absf(d.speed)*3.6)),center-Vector2(0,6*u),24*u,53*u,PAPER)
         line(ui,"km/h",center+Vector2(0,12*u),11*u,45*u,MINT)
         if d.charge>0.0 or d.boost>0.0:
             var energy:float=maxf(d.charge,d.boost)
             var a:=center+Vector2(-30,29)*u
-            ui.draw_line(a,a+Vector2.RIGHT*60*u,INK,7*u,true)
-            ui.draw_line(a,a+Vector2.RIGHT*60*u*energy,MINT if energy>=0.35 else PAPER,5*u,true)
+            ui.ink.segment(a,a+Vector2.RIGHT*60*u,INK,7*u)
+            ui.ink.segment(a,a+Vector2.RIGHT*60*u*energy,MINT if energy>=0.35 else PAPER,5*u)
     if express:
         var clear_y:=delivery(ui,r,u,score_bottom+8*u,floor_y,map_size,gauge)
         if r.completed<r.config.stops.size():
