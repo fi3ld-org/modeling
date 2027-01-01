@@ -2,6 +2,8 @@ extends RefCounted
 
 # A small finite game state. Both genuine input and recorded takes choose
 # the same authored action IDs. Only genuine input can publish progress.
+const Route=preload("res://route.gd")
+var route:Route
 const Stage=preload("res://story_stage.gd")
 const Observation=preload("res://observation.gd")
 const Geometry=preload("res://mesh.gd")
@@ -110,6 +112,9 @@ func sync_loops()->void:
             loops.erase(key)
 
 func enter(key:String,instant:=false)->void:
+    if route:
+        route.close(host)
+        route=null
     paused=false
     id=key
     age=0.0
@@ -117,10 +122,11 @@ func enter(key:String,instant:=false)->void:
     sync_loops()
     fx.apply(facts,matches,instant)
     fx.choose(page,instant)
+    if page.has("route"):route=Route.new(host,page.route)
     host.finished=page.get("layout")=="end"
     changed.emit()
 
-func effect(e:Dictionary)->void:
+func effect(e:Dictionary,protected_visibility:Dictionary={})->void:
     var set_values:Dictionary=e.get("set",{})
     for k in set_values:facts[k]=int(set_values[k])
     var deltas:Dictionary=e.get("add",{})
@@ -135,7 +141,7 @@ func effect(e:Dictionary)->void:
     if e.has("next"):enter(e.next)
     else:
         sync_loops()
-        fx.apply(facts,matches,false)
+        fx.apply(facts,matches,false,protected_visibility)
         changed.emit()
 
 func check_rules()->bool:
@@ -166,6 +172,12 @@ func choose(key:String,human:bool)->bool:
         initial()
         local=false
         enter(cfg.start)
+        # A chase scene may use the parked vehicle for its title shot. Clear
+        # drift, momentum and the old delivery pose when going back to it.
+        if host.game and host.game.drive and not controls_player():
+            host.game.relocate(host.game.start,true)
+            host.view_input.trailing=false
+            host.finish_pose()
         return true
     local=human
     started=true
@@ -177,6 +189,14 @@ func choose(key:String,human:bool)->bool:
     effect(action)
     if not check_rules():save()
     return true
+
+func progress(dt:float,action:bool)->void:
+    if not route:return
+    var next:=route.tick(host,dt,action)
+    if not next.is_empty():
+        route.results(facts,cfg.get("variables",{}))
+        enter(next)
+        save()
 
 func step(dt:float)->void:
     age+=dt
@@ -203,6 +223,7 @@ func snapshot()->Dictionary:
         actions.append(entry)
     var result:={"page":cfg.pause if paused else id,"time":age,"paused":paused,
         "values":facts.duplicate(),"actions":actions,"muted":muted}
+    if route:result.route=route.snapshot()
     for key in ["title","text","hint","kicker"]:
         if p.has(key):result[key]=expand(p[key])
     return result

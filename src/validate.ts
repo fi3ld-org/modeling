@@ -13,6 +13,7 @@ import {
     without,
 } from './checks.ts';
 import { estimateMesh, type Geometry } from './geometry/index.ts';
+import { IMAGE_PIXEL_LIMIT, validateImage } from './image.ts';
 import { INK_BUDGET, validateInk, checkTextureSize } from './ink.ts';
 import { validateLevels } from './levels.ts';
 import { validateRig } from './rig.ts';
@@ -89,11 +90,18 @@ function material(m: Material, p: Project) {
     if (m.castShadow === true) check(!m.water, 'water does not cast shadows');
     const donor = map?.kind === 'wrap' ? p.textures[map.source] : map;
     const physical =
-        donor?.kind === 'finish' || donor?.kind === 'raster' || donor?.kind === 'photo';
+        !!(donor?.kind === 'image' && (donor.normal || donor.orm || donor.ao || donor.height)) ||
+        donor?.kind === 'finish' ||
+        donor?.kind === 'raster' ||
+        donor?.kind === 'photo';
     if (map?.kind === 'wrap')
         check((m.uvScale ?? 1) === 1, 'scale a projection in its wrap options');
     if (m.normalScale !== undefined || m.heightScale !== undefined)
-        check(physical, 'normal or height needs a finish or raster or photo');
+        check(physical, 'normal or height needs a physical map');
+    if (donor?.kind === 'image') {
+        if (m.normalScale !== undefined) check(donor.normal, 'missing image normal');
+        if (m.heightScale !== undefined) check(donor.height, 'missing image height');
+    }
     if (m.heightScale !== undefined && donor?.kind === 'raster')
         check(donor.height, 'missing raster height');
     if (m.coatRoughness !== undefined) check(m.coat !== undefined, 'coat roughness needs a coat');
@@ -310,13 +318,22 @@ function part(n: Part, p: Project) {
             check(['position', 'scale', 'rotation'].includes(m.property), 'motion channel');
             vector(m.amount);
             if (m.wave === 'pose') {
-                check(['airborne', 'steer', 'speed'].includes(m.driver), 'pose input');
+                check(
+                    ['airborne', 'steer', 'speed', 'slide', 'boost', 'impact', 'brake'].includes(
+                        m.driver
+                    ),
+                    'pose input'
+                );
                 continue;
             }
             check(['sin', 'spin', 'pulse'].includes(m.wave), 'motion channel');
             check(m.wave !== 'spin' || m.property === 'rotation', 'spin channel');
+            if (m.driver === 'odometer') check(m.wave === 'spin', 'wheel spin');
             if (m.driver !== undefined)
-                check(m.driver === 'travel' || m.driver === 'stride', 'motion input');
+                check(
+                    m.driver === 'travel' || m.driver === 'stride' || m.driver === 'odometer',
+                    'motion input'
+                );
             numbers(m.period, 0.01, 10000, 'period');
             options(m, { phase: [-10000, 10000], delay: [0, 10000] });
         }
@@ -325,15 +342,47 @@ function part(n: Part, p: Project) {
 function game(g: Game, scene: Scene, project: Project) {
     only(
         g,
-        'player mode speed turn acceleration jump bounds floor ceiling respawn cameraRelative water',
+        'player mode speed turn acceleration jump bounds floor ceiling respawn cameraRelative water drive',
         'controller'
     );
-    check(['walk', 'sail', 'fly'].includes(g.mode), 'controller mode');
+    check(['walk', 'sail', 'fly', 'drive'].includes(g.mode), 'controller mode');
+    if (g.drive !== undefined) {
+        check(g.mode === 'drive', 'vehicle settings require drive mode');
+        only(g.drive, 'wheelbase steerAngle grip brake coast bank radius height boost', 'vehicle');
+        options(g.drive, {
+            wheelbase: [0.05, 20],
+            steerAngle: [0.02, 1.3],
+            grip: [0.1, 100],
+            brake: [0.01, 1000],
+            coast: [0, 1000],
+            bank: [0, 1.2],
+            radius: [0.05, 10],
+            height: [0.1, 40],
+            boost: [0, 1],
+        });
+        check(
+            (g.drive.height ?? 1.55) >= 2 * (g.drive.radius ?? 0.32),
+            'vehicle collision capsule'
+        );
+    }
     const player = reference(g.player, scene.nodes, 'player');
     check(
         !player.parent && !player.repeat && !player.body,
         'player must be a single root without a body'
     );
+    if (g.mode === 'drive') {
+        check(
+            !player.motion &&
+                !scene.clips?.some((id) =>
+                    project.clips[id].tracks.some((t) => t.node === g.player)
+                ),
+            'drive root must not be animated'
+        );
+        check(
+            g.cameraRelative === undefined && g.jump === undefined,
+            'steer a vehicle with its own heading'
+        );
+    }
     if (g.water !== undefined) {
         const surface = reference(g.water, scene.nodes, 'water surface');
         check(
@@ -618,12 +667,18 @@ export function checkedCompilation(input: unknown, pass?: GeneratorPass): Projec
             check(pairs <= 8_000_000, 'skin envelope budget');
         }
     }
-    let texels = 0,
+    let imagePixels = 0,
+        texels = 0,
         printPixels = 0,
         wraps = 0;
     let ink = 0;
     for (const name of dictionary(p.textures, 64, 'textures')) {
         const t = p.textures[name];
+        if (t?.kind === 'image') {
+            imagePixels += validateImage(t);
+            check(imagePixels <= IMAGE_PIXEL_LIMIT, 'image pixel budget');
+            continue;
+        }
         if (t?.kind === 'raster') {
             validateRaster(without(t, 'kind', 'strokes'));
         } else if (t?.kind === 'print') {
@@ -635,6 +690,7 @@ export function checkedCompilation(input: unknown, pass?: GeneratorPass): Projec
             reference(t.mesh, p.meshes, 'wrap mesh');
             const donor = reference(t.source, p.textures, 'wrap source');
             check(donor && donor.kind !== 'wrap', 'a projection needs a direct texture');
+            check(donor.kind !== 'image', 'use UVs for a compressed image');
             check(donor.kind !== 'print' || !donor.alpha, 'use UVs for a printed cut-out');
             checkTextureSize(t.size);
             if ('options' in t) validateWrapOptions(t.options);

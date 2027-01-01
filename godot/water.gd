@@ -128,15 +128,22 @@ void fragment() {
 }
 """
 
+# At most four shader variants exist. Material parameters, time, colors
+# and boat wakes stay local even when a story switches water surfaces.
+static var variants:={}
+
 static func build(m:Dictionary)->ShaderMaterial:
     var water := ShaderMaterial.new()
-    water.shader=Shader.new()
     var defines:=""
     if m.water.get("reflection",0)>0:
         defines+="#define REFLECTIONS\n"
     if m.water.get("edgeFade",0)>0:
         defines+="#define EDGE_FADE\n"
-    water.shader.code=defines+WATER
+    if not variants.has(defines):
+        var shader:=Shader.new()
+        shader.code=defines+WATER
+        variants[defines]=shader
+    water.shader=variants[defines]
     # Screen-reading water and feathered edges use the transparent pass.
     # They sit after the film and before spray, light shafts and glass.
     if not defines.is_empty():

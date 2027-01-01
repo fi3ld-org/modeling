@@ -1,4 +1,6 @@
 import { check } from '../checks.ts';
+import { encodeImage } from '../image.ts';
+import { png } from '../gltf/binary.ts';
 import { encodePrint } from '../print.ts';
 import { encodePhoto } from '../pbr/photoSource.ts';
 import { encodeRaster } from '../pbr/raster/index.ts';
@@ -182,6 +184,34 @@ export function materials(doc: Glb, options: ImportGlbOptions, warn: Warn) {
             m.occlusionTexture === undefined
                 ? 1
                 : unit(optional(object(m.occlusionTexture, 'occlusion').strength, 1));
+        if (size >= 1024) {
+            const [base, orm, normal, occlusion] = references;
+            const alpha = m.alphaMode === 'BLEND' || m.alphaMode === 'MASK';
+            const key = JSON.stringify([references.map((r) => r?.view), ao, alpha]);
+            const existing = rasterIds.get(key);
+            if (existing) {
+                value.texture = existing;
+                return style;
+            }
+            check(rasterIds.size < 64, 'GLB texture budget');
+            const id = options.id + '_tex' + rasterIds.size;
+            textures[id] = encodeImage({
+                size,
+                credit,
+                alpha,
+                base: base
+                    ? source.original(base)
+                    : png({ size: 1, data: Uint8Array.of(255, 255, 255) }),
+                ...(normal && { normal: source.original(normal) }),
+                ...(orm && { orm: source.original(orm) }),
+                ...(occlusion &&
+                    occlusion.view !== orm?.view && { ao: source.original(occlusion) }),
+                ...((orm || occlusion) && { occlusion: occlusion ? ao : 0 }),
+            });
+            rasterIds.set(key, id);
+            value.texture = id;
+            return style;
+        }
         const albedo = references[0] ? await source.read(references[0]) : undefined;
         let alpha: Uint8Array | undefined;
         if (albedo && (m.alphaMode === 'BLEND' || m.alphaMode === 'MASK')) {

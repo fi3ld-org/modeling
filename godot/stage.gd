@@ -92,6 +92,7 @@ func load_data(data:Dictionary)->bool:
             textures[key]=maps[key]
             old_textures+=1
         else:textures[key]=Materials.make_texture(data.textures[key])
+        if textures[key]==null:return false
     for key in data.get("panoramas",{}):
         if data.panoramas[key]==null:
             if not panoramas.has(key):return false
@@ -113,8 +114,12 @@ func load_data(data:Dictionary)->bool:
     styles.clear()
     glass.reset(data.get("optics",{}),data.materials)
     water.clear()
+    var stable_shaders:=OS.has_feature("web") and Geometry.compatibility_472() and Materials.fades_emission(data.scenes[data.entry])
     for key in data.materials:
         var mat:=Materials.build(data.materials[key],maps)
+        if stable_shaders and mat is StandardMaterial3D and not mat.emission_enabled:
+            mat.emission_enabled=true
+            mat.emission=Color.BLACK
         styles[key]=mat
         if mat is ShaderMaterial:water.append(mat)
     last_scenes.clear()
@@ -139,15 +144,42 @@ func draw_batch(group:Geometry.Batch)->void:
     batches+=1
 
 func clear_story()->void:
-    if story:story.fx.close()
+    if story:
+        if story.route:story.route.close(self)
+        story.fx.close()
     story=null
 
+# Restart a kinematic route without rebuilding thousands of unchanged
+# buildings, lights and collision shapes. A new project drops the story
+# in load_data(), even if the scene ID is the same. Physical simulations
+# with independent state always rebuild the entire world.
+func can_restart_drive(key:String)->bool:
+    return story!=null and scene_id==key and game!=null and game.drive!=null \
+        and body_list.is_empty() and platforms.is_empty() and fabric.sheets.is_empty() \
+        and rig.ordered.is_empty() and not stage.has("cues") and not stage.game.has("water")
+
 func enter(key:String,animate:bool)->void:
+    var reuse:=can_restart_drive(key)
+    if reuse:
+        # A mixer binds missing channels to the original rest pose.
+        for mixer in story.fx.mixers.values():mixer.restore()
     clear_story()
     bank.running(false)
-    if container:
-        remove_child(container)
-        container.queue_free()
+    if reuse:
+        game.subject.transform=game.start
+        container.remove_child(game.actor)
+        game.actor.queue_free()
+    else:
+        if container:
+            remove_child(container)
+            container.queue_free()
+        container=Node3D.new()
+        add_child(container)
+        parts.clear()
+        spec.clear()
+        motion.clear()
+        driven.clear()
+        batches=0
     scene_id=key
     stage=pack.scenes[key]
     last_scenes.append(key)
@@ -164,19 +196,41 @@ func enter(key:String,animate:bool)->void:
     platforms.clear()
     platform_motion.clear()
     platforms_running=false
-    parts.clear()
-    spec.clear()
-    motion.clear()
-    driven.clear()
     finished=false
-    batches=0
     game=null
-    container=Node3D.new()
-    add_child(container)
     bank.enter(container,stage.get("sounds",{}))
     sync_audio()
     var env:Dictionary=stage.get("environment",{})
     var gravity:float=env.get("gravity",9.8)
+    if not reuse:build_world(env,gravity,animate)
+    if stage.has("game"):
+        game=Controller.new()
+        game.bind(container,stage.game,parts[stage.game.player],gravity)
+        if stage.game.has("water"):
+            var mat:String=spec[stage.game.water].material
+            game.surface=pack.materials[mat].water
+            game.ocean=styles[mat]
+            game.float_on_water(0.0,game.subject.rotation.y,0.0,0.0)
+    # A reusable model outside the player keeps the rest pose of any
+    # driver channel. Only the player's descendants receive live input.
+    for i in range(driven.size()-1,-1,-1):
+        if not game or not game.subject.is_ancestor_of(driven[i].object):
+            motion.append(driven[i])
+            driven.remove_at(i)
+    var c:Dictionary=stage.camera
+    view_input.reset(stage)
+    cam={"position":Geometry.vec(c.position),"target":Geometry.vec(c.target)}
+    if c.has("orthographic"):camera.set_orthogonal(c.orthographic,c.get("near",0.07),c.get("far",4500))
+    else:camera.set_perspective(c.get("fov",55),c.get("near",0.07),c.get("far",4500))
+    Film.apply(camera,env.get("film",{}))
+    if stage.has("story"):
+        story=Story.new()
+        story.bind(self)
+    pose()
+    fabric.reset()
+    track_camera(0)
+
+func build_world(env:Dictionary,gravity:float,animate:bool)->void:
     Materials.light_scene(container,env,water,panoramas)
     var animated:={}
     for cue in stage.get("cues",{}).values():
@@ -216,32 +270,6 @@ func enter(key:String,animate:bool)->void:
     skins.bind(stage.nodes,parts,meshes,shapes)
     if not fabric.bind(stage.nodes,parts,skins.instances,gravity):
         push_error("Could not bind fabric grid")
-    if stage.has("game"):
-        game=Controller.new()
-        game.bind(container,stage.game,parts[stage.game.player],gravity)
-        if stage.game.has("water"):
-            var mat:String=spec[stage.game.water].material
-            game.surface=pack.materials[mat].water
-            game.ocean=styles[mat]
-            game.float_on_water(0.0,game.subject.rotation.y,0.0,0.0)
-    # A reusable model outside the player keeps the rest pose of any
-    # driver channel. Only the player's descendants receive live input.
-    for i in range(driven.size()-1,-1,-1):
-        if not game or not game.subject.is_ancestor_of(driven[i].object):
-            motion.append(driven[i])
-            driven.remove_at(i)
-    var c:Dictionary=stage.camera
-    view_input.reset(stage)
-    cam={"position":Geometry.vec(c.position),"target":Geometry.vec(c.target)}
-    if c.has("orthographic"):camera.set_orthogonal(c.orthographic,c.get("near",0.07),c.get("far",4500))
-    else:camera.set_perspective(c.get("fov",55),c.get("near",0.07),c.get("far",4500))
-    Film.apply(camera,env.get("film",{}))
-    if stage.has("story"):
-        story=Story.new()
-        story.bind(self)
-    pose()
-    fabric.reset()
-    track_camera(0)
 
 func transform_for(key:String)->Transform3D:
     if parts.has(key):return parts[key].global_transform
@@ -270,8 +298,14 @@ func face(pos:Vector3,target:Vector3)->void:
 
 func track_camera(dt:float)->void:
     if override_view:return
-    if story and story.fx.track():return
+    if story and story.fx.track():
+        view_input.trailing=false
+        return
     var c:Dictionary=stage.camera
+    if (game and game.drive and c.get("follow")==game.config.player and c.get("chase",false)
+        and not c.has("orthographic") and view_input.control=="directed"):
+        view_input.chase(self,c,dt)
+        return
     var eye:Vector3=cam.position
     var target:Vector3=cam.target
     if c.has("follow"):
@@ -393,6 +427,12 @@ func step(dt:float,axis:Vector2,lift:float,jump:bool,action:bool)->void:
         game.move(dt,axis,lift,jump,camera,elapsed)
         for label in game.contacts:
             if not contact_log.has(label) and contact_log.size()<64: contact_log.append(label)
+    if story and story.route:story.progress(dt,action)
+    if game and game.drive:
+        var d=game.drive
+        if not finished and (not story or story.controls_player()):
+            bank.drive(game.speed_ratio,d.throttle,d.slip,d.boost,d.impact,dt)
+        else:bank.drive(0.0,0.0,0.0,0.0,0.0,dt)
     for body in body_list:
         for other in body.get_colliding_bodies():
             var pair:String=str(body.get_meta("part"))+":"+str(other.get_meta("part","ground"))

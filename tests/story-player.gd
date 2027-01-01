@@ -3,6 +3,9 @@ const Observation=preload("res://observation.gd")
 
 class Recorder:
     extends "res://player.gd"
+    var previews:=[]
+    func warm_view(view:Dictionary)->void:
+        previews.append(view)
     var saved_count:=0
     var reply:={}
     func save_progress(data:Dictionary)->void:
@@ -57,6 +60,20 @@ func exercise()->void:
     expect(s.loops.is_empty() and not player.bank.pending.has("tick"),"clock is still")
     expect(s.matches(JSON.parse_string('{"angle":[0,1]}')),"match numeric lists from JSON")
     expect(not s.matches(JSON.parse_string('{"angle":[1,2]}')),"reject non-matching list")
+    var age:float=s.age
+    var eye:=player.camera.position
+    s.age=0.5
+    player.frame_ms=[60.0,16.0]
+    player._process(0.0)
+    expect(player.previews.is_empty(),"busy title frame")
+    player.frame_ms=[16.0,16.0]
+    player.last_frame=0
+    player._process(0.0)
+    player._process(0.0)
+    expect(player.previews==[s.cfg.views.front] and player.camera.position==eye,"one opening preview")
+    expect(s.id=="cover" and not s.started and player.saved_count==0,"preview changed story")
+    player.frame_ms.clear()
+    s.age=age
     var opts:Dictionary=s.cfg.pages.cover.actions
     s.cfg.pages.cover.actions={"start":opts.start,"load":opts.load}
     var buttons:Dictionary=s.cfg.pages.play.actions

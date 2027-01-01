@@ -46,6 +46,14 @@ static func weight(m:Dictionary,n:Dictionary,clock:float,controller)->float:
             "airborne":return controller.airborne
             "speed":return controller.speed_ratio
             "steer":return controller.steering
+            "slide":return controller.drive.slip if controller.drive else 0.0
+            "boost":return controller.drive.boost if controller.drive else 0.0
+            "impact":return controller.drive.impact if controller.drive else 0.0
+            "brake":return controller.drive.braking if controller.drive else 0.0
+            "odometer":
+                if not controller.drive:return 0.0
+                var offset:float=m.get("delay",0)
+                return (controller.drive.distance-offset)/m.period+float(m.get("phase",0))*n.get("phaseIndex",0)/TAU
             "travel":clock=controller.travel
             "stride":
                 clock=controller.stride

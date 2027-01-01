@@ -72,6 +72,7 @@ export type Texture = (
           seed?: number;
           size?: number;
       })
+    | import('./image.ts').ImageSource
     | ({ kind: 'raster' } & Raster)
     | ({ kind: 'print' } & import('./print.ts').PrintSource)
     | ({ kind: 'photo' } & PhotoSource)
@@ -121,12 +122,15 @@ export type Motion = {
 } & (
     | {
           wave: 'sin' | 'spin' | 'pulse';
-          driver?: 'travel' | 'stride';
+          driver?: 'travel' | 'stride' | 'odometer';
           period: number;
           phase?: number;
           delay?: number;
       }
-    | { wave: 'pose'; driver: 'airborne' | 'steer' | 'speed' }
+    | {
+          wave: 'pose';
+          driver: 'airborne' | 'steer' | 'speed' | 'slide' | 'boost' | 'impact' | 'brake';
+      }
 );
 export type Part = Transform & {
     parent?: string;
@@ -224,9 +228,26 @@ export type Cue = {
     next?: string;
     finish?: boolean;
 };
+/** Ground vehicle. Distances are world units and times are seconds. */
+export type Drive = {
+    /** Wheel separation, full steering angle in radians, lateral tire response per second. */
+    wheelbase?: number;
+    steerAngle?: number;
+    grip?: number;
+    brake?: number;
+    coast?: number;
+    /** Maximum inward bank in radians. A value of zero keeps the chassis upright. */
+    bank?: number;
+    /** Radius and height of the ground-aligned collision capsule. */
+    radius?: number;
+    height?: number;
+    /** Extra fraction of top speed released on exiting a sustained controlled slide. */
+    boost?: number;
+};
 export type Game = {
     player: string;
-    mode: 'sail' | 'walk' | 'fly';
+    mode: 'sail' | 'walk' | 'fly' | 'drive';
+    drive?: Drive;
     speed: number;
     turn?: number;
     acceleration?: number;
@@ -298,6 +319,7 @@ export type Edit =
     | { op: 'node'; scene?: string; model?: string; id: string; value?: Part; createOnly?: boolean }
     | { op: 'removeNode'; scene?: string; model?: string; id: string }
     | { op: 'copyMesh'; id: string; from: string }
+    | { op: 'packMesh'; id: string }
     | { op: 'quadCage'; id: string; from: string; options?: QuadOptions }
     | { op: 'morph'; scene?: string; model?: string; id: string; value: Morph }
     | { op: 'removeMorph'; scene?: string; model?: string; id: string }

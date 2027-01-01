@@ -4,6 +4,7 @@ import { copyFileSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import { compileProject, emptyProject, packProject, readProject } from '../src/index.ts';
 import { validateLighting } from '../src/lighting.ts';
 
 const spot = { color: '#ffc080', energy: 16, range: 8, spot: 35, shadows: true };
@@ -28,6 +29,11 @@ const project = {
 };
 const night = {
     sun: '#102040',
+    direction: [0, -2, 0],
+    sky: '#231841',
+    horizon: '#f48e71',
+    ground: '#513c57',
+    fog: 0.08,
     energy: 0,
     ambient: '#090c28',
     fill: 0.1,
@@ -61,7 +67,14 @@ test('invalid overrides, ambiguous or repeated lights and optical materials are 
     for (const look of [
         null,
         [],
-        { sky: '#112233' },
+        { sky: '#11223' },
+        { horizon: '#ff00ff00' },
+        { ground: 'blue' },
+        { direction: [1, 2] },
+        { direction: [0, 0, 0] },
+        { direction: [0.01, 0, 0] },
+        { direction: [1, NaN, 0] },
+        { direction: [10001, 0, 0] },
         { sun: '#fff' },
         { ambient: '#11223380' },
         { skyFill: true },
@@ -93,9 +106,54 @@ test('invalid overrides, ambiguous or repeated lights and optical materials are 
         })),
     ])
         assert.throws(() => validateLighting(look, scene, project), /Invalid simulation/);
-    for (const [field, max] of Object.entries({ energy: 16, fill: 8, skyFill: 1, exposure: 16 }))
+    for (const [field, max] of Object.entries({
+        energy: 16,
+        fill: 8,
+        skyFill: 1,
+        exposure: 16,
+        fog: 1,
+    }))
         for (const value of [-0.01, max + 0.01, Infinity, NaN, '0', null])
             assert.throws(() => validateLighting({ [field]: value }, scene, project));
+});
+
+test('direction and fog work with every sky while gradient colors require a procedural sky', () => {
+    for (const environment of [
+        { panorama: 'courtyard' },
+        { softboxes: [{ direction: [0, -1, 0], size: [8, 8], color: '#ffffff', energy: 1 }] },
+    ]) {
+        const studio = { ...scene, environment };
+        validateLighting({ direction: [1, -0.05, 0], fog: 0 }, studio, project);
+        for (const key of ['sky', 'horizon', 'ground']) {
+            assert.throws(
+                () => validateLighting({ [key]: '#112233' }, studio, project),
+                /procedural sky/
+            );
+        }
+    }
+});
+
+test('story lighting preserves the authored day and evening values through compilation', async () => {
+    const p = emptyProject();
+    const main = p.scenes.main;
+    main.environment = { direction: [1, -1, 0], fog: 0, sky: '#4090dd' };
+    const evening = {
+        direction: [-1, -0.2, 0],
+        sky: night.sky,
+        horizon: night.horizon,
+        ground: night.ground,
+        fog: 0.003,
+    };
+    main.story = {
+        start: 'dusk',
+        lighting: { evening },
+        pages: {
+            dusk: { layout: 'end', text: 'Good evening', lighting: 'evening', transition: 2 },
+        },
+    };
+    const compiled = packProject(await compileProject(readProject(JSON.stringify(p)))).scenes.main;
+    assert.deepEqual(compiled.environment, main.environment);
+    assert.deepEqual(compiled.story, main.story);
 });
 
 const script = `
@@ -118,6 +176,11 @@ func _process(_delta:float)->bool:
     Materials.light_scene(container,{"energy":2.0,"fill":1.0,"skyFill":0.8,"exposure":1.0},[])
     var sun:=container.get_child(0) as DirectionalLight3D
     var env:Environment=container.get_child(1).environment
+    var sky:=env.sky.sky_material as ProceduralSkyMaterial
+    var daylight:=sun.basis
+    var blue:=sky.sky_top_color
+    var horizon:=sky.sky_horizon_color
+    var ground:=sky.ground_bottom_color
     var sun_color:=sun.light_color
     var ambient:=env.ambient_light_color
     var parts:={}
@@ -150,6 +213,12 @@ func _process(_delta:float)->bool:
     expect(not lighting.step(0) and not lighting.step(-1),"invalid timestep")
     expect(lighting.step(1),"no exposure change")
     expect(is_equal_approx(env.tonemap_exposure,0.75),"exposure midpoint")
+    var direction:=sun.basis
+    expect(direction.is_finite() and is_equal_approx(direction.determinant(),1.0),"invalid sun basis")
+    expect(not direction.is_equal_approx(daylight) and not direction.z.is_equal_approx(Vector3.UP),"sun did not move smoothly")
+    expect(env.fog_enabled and is_equal_approx(env.fog_density,0.04),"fog midpoint")
+    var sunset:=blue.srgb_to_linear().lerp(Color("231841").srgb_to_linear(),0.5).linear_to_srgb()
+    expect(sky.sky_top_color.is_equal_approx(sunset),"sky midpoint")
     expect(is_equal_approx(env.ambient_light_energy,0.55*0.57),"ambient midpoint")
     expect(is_equal_approx(sun.light_energy,0.27),"sun midpoint")
     expect(lamp.light_energy==8 and bulb.light_energy==2.5,"local light midpoint")
@@ -159,15 +228,20 @@ func _process(_delta:float)->bool:
     expect(brass.emission_enabled,"fade in emission")
     var current:=artwork.albedo_color
     expect(not lighting.select("lit",1.0) and artwork.albedo_color==current,"snap on interrupt")
+    expect(sun.basis==direction,"interrupted sun snapped")
     expect(not lighting.select("missing",0),"unknown preset")
     expect(lighting.step(0.5),"interrupted fade")
     expect(is_equal_approx(env.tonemap_exposure,1.125),"fade starts from current value")
     expect(lamp.light_energy==12 and bulb.light_energy==6.25,"interrupted local lights")
     expect(lighting.step(1.0) and not lighting.step(1),"stop at endpoint")
     expect(artwork.albedo_color==source and lamp.light_color==lamp_color,"omitted values reset")
+    expect(sun.basis.is_equal_approx(daylight) and not env.fog_enabled,"omitted sun and fog reset")
     expect(not brass.emission_enabled and brass.emission==latent,"latent emission retained")
     expect(lighting.select("night",0.0),"instant exposure")
     expect(env.ambient_light_source==Environment.AMBIENT_SOURCE_COLOR,"sky off")
+    expect(sun.basis.z.is_equal_approx(Vector3.UP) and sun.shadow_enabled,"vertical sun with shadows")
+    expect(sky.sky_horizon_color==Color("f48e71") and sky.ground_horizon_color==env.fog_light_color and env.fog_light_color==sky.sky_horizon_color,"horizon mismatch")
+    expect(sky.ground_bottom_color==Color("513c57"),"ground tint")
     expect(env.ambient_light_color==Color("090c28") and sun.light_color==Color("102040"),"tint")
     expect(lamp.light_energy==0 and lamp.shadow_enabled and lamp.spot_angle==35,"spot settings")
     expect(artwork.albedo_color==Color("304060",source.a),"print alpha retained")
@@ -180,6 +254,8 @@ func _process(_delta:float)->bool:
     expect(interior.light_energy==16,"instance light restore")
     expect(sun.light_color==sun_color and env.ambient_light_color==ambient,"outdoor restore")
     expect(env.ambient_light_source==Environment.AMBIENT_SOURCE_SKY,"sky on")
+    expect(sun.basis.is_equal_approx(daylight) and not env.fog_enabled and env.fog_density==0.0,"sun and fog restore")
+    expect(sky.sky_top_color==blue and sky.ground_bottom_color==ground and sky.sky_horizon_color==horizon and env.fog_light_color==horizon,"gradient restore")
     expect(is_equal_approx(env.ambient_light_sky_contribution,0.8),"sky contribution")
     expect(dial.emission==Color("ffc080") and dial.emission_enabled,"authored emission")
     lighting.select("night",0)

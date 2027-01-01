@@ -20,9 +20,12 @@ function components(project: Project) {
             if (!mesh) continue;
             if (material) {
                 const texture = project.materials[material].texture;
+                const map = texture && project.textures[texture];
                 if (
-                    texture &&
-                    ['finish', 'raster', 'photo', 'wrap'].includes(project.textures[texture].kind)
+                    map &&
+                    (map.kind === 'image'
+                        ? map.normal || map.height
+                        : ['finish', 'raster', 'photo', 'wrap'].includes(map.kind))
                 )
                     used.add(mesh);
             }

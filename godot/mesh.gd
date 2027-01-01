@@ -1,13 +1,15 @@
 extends RefCounted
 
+const Transfer=preload("res://transfer.gd")
+
 const SkinSurface=preload("res://skin_surface.gd")
 const LightBudget=preload("res://light_budget.gd")
 
 static func vec(v: Array) -> Vector3:
     return Vector3(v[0],v[1],v[2])
 
-static func vectors(data:String) -> PackedVector3Array:
-    var raw:=Marshalls.base64_to_raw(data).to_float32_array()
+static func vectors(data) -> PackedVector3Array:
+    var raw:=Transfer.raw(data).to_float32_array()
     var out:=PackedVector3Array()
     out.resize(raw.size()/3)
     for i in out.size():
@@ -20,17 +22,17 @@ static func build(data:Dictionary,arrays:Array=[]) -> ArrayMesh:
     arrays[Mesh.ARRAY_VERTEX]=vectors(data.vertices)
     arrays[Mesh.ARRAY_NORMAL]=vectors(data.normals)
     if data.has("tangents"):
-        arrays[Mesh.ARRAY_TANGENT]=Marshalls.base64_to_raw(data.tangents).to_float32_array()
+        arrays[Mesh.ARRAY_TANGENT]=Transfer.raw(data.tangents).to_float32_array()
         mesh.set_meta("mapped",true)
-    arrays[Mesh.ARRAY_INDEX]=Marshalls.base64_to_raw(data.indices).to_int32_array()
-    var raw:=Marshalls.base64_to_raw(data.uv).to_float32_array()
+    arrays[Mesh.ARRAY_INDEX]=Transfer.raw(data.indices).to_int32_array()
+    var raw:=Transfer.raw(data.uv).to_float32_array()
     var uvs:=PackedVector2Array()
     uvs.resize(raw.size()/2)
     for i in uvs.size(): uvs[i]=Vector2(raw[i*2],raw[i*2+1])
     arrays[Mesh.ARRAY_TEX_UV]=uvs
     var levels:={}
     for level in data.get("levels",[]):
-        levels[float(level.threshold)]=Marshalls.base64_to_raw(level.indices).to_int32_array()
+        levels[float(level.threshold)]=Transfer.raw(level.indices).to_int32_array()
     mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arrays,[],levels)
     if not levels.is_empty():mesh.set_meta("levels",levels)
     if data.has("skin"):mesh.set_meta("skin",SkinSurface.new(arrays,data.skin))
@@ -245,6 +247,10 @@ static func plan_batches(
     var limit:=int(ProjectSettings.get_setting("rendering/limits/opengl/max_lights_per_object",8))
     var compatibility:=compatibility_472()
     var budget:=LightBudget.new(stage,limit,transform_of,compatibility) if lights>limit else null
+    # A chase camera traverses groups of buildings quickly. Keep the
+    # conservative light test on the full bounds of each proposed draw.
+    # Screen-error meshes retain their existing distance groups.
+    var local_cell:=6.0 if stage.get("game",{}).get("mode")=="drive" else 2.5
     var anchors := {"":""}
     var offsets := {"":Transform3D.IDENTITY}
     var uniform_ancestors:={}
@@ -282,7 +288,9 @@ static func plan_batches(
             local = offsets[parent] * local
             if not positive_transform(local):continue
             var center:Vector3 = local * meshes[n.mesh].get_aabb().get_center()
-            var size:=4.0 if budget and not unlit(mat) else CELL_SIZE
+            # Keep crowded draws local for both camera and shadow frusta.
+            var size:=CELL_SIZE
+            if budget and not unlit(mat):size=4.0 if meshes[n.mesh].has_meta("levels") else local_cell
             var cell:Vector3 = (center / size + Vector3.ONE * 0.5).floor()
             var key := [anchor,n.mesh,style,cell]
             # A changing anchor scale can cancel the draw stretch. Meshes with
@@ -308,9 +316,44 @@ static func plan_batches(
         if budget and batch.repeat_id.is_empty():
             var mat:Material=styles.get(batch.material)
             if not unlit(mat):
-                if not budget.fits(batch.parent,batch.frame,batch.transforms,meshes[batch.mesh]):continue
+                fit_lights(batch,budget,meshes[batch.mesh],result)
+                continue
         result.append(batch)
     return result
+
+# In a crowded cell one piece can put the whole draw over budget. Try
+# smaller groups in source order. Each addition must still fit for every
+# pose of the anchor and lamps. At most BATCH_LIMIT pieces enter this path.
+static func fit_lights(batch:Batch,budget:LightBudget,source:Mesh,result:Array[Batch])->void:
+    var shape:=source.get_aabb()
+    var bounds:=batch.transforms[0]*shape
+    for i in range(1,batch.ids.size()):bounds=bounds.merge(batch.transforms[i]*shape)
+    if budget.fits(batch.parent,batch.frame*bounds):
+        result.append(batch)
+        return
+    if batch.ids.size()<=2 or source.has_meta("levels") or budget.available<=0:return
+    var candidates:Array[Batch]=[]
+    var boxes:Array[AABB]=[]
+    for i in batch.ids.size():
+        var piece:=batch.transforms[i]*shape
+        if not budget.fits(batch.parent,batch.frame*piece):continue
+        var slot:=0
+        while slot<candidates.size():
+            var merged:=boxes[slot].merge(piece)
+            if budget.fits(batch.parent,batch.frame*merged):
+                boxes[slot]=merged
+                break
+            slot+=1
+        if slot==candidates.size():
+            var group:=Batch.new(batch.parent,{"mesh":batch.mesh,"material":batch.material},"")
+            group.frame=batch.frame
+            group.instance_normals=batch.instance_normals
+            boxes.append(piece)
+            candidates.append(group)
+        candidates[slot].ids.append(batch.ids[i])
+        candidates[slot].transforms.append(batch.transforms[i])
+    for group in candidates:
+        if group.ids.size()>1:result.append(group)
 
 static func unlit(mat:Material)->bool:
     return mat is BaseMaterial3D and mat.shading_mode==BaseMaterial3D.SHADING_MODE_UNSHADED

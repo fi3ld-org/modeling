@@ -100,6 +100,7 @@ async function substrate(p: Project, key: string, options: CompileOptions) {
     const t = reference(key, p.textures, 'texture');
     const donor = t.kind === 'wrap' ? reference(t.source, p.textures, 'wrap source') : t;
     check(donor.kind !== 'wrap', 'a projection needs a direct texture');
+    check(donor.kind !== 'image', 'surface edits need decoded pixels');
     const base = texturePixels(donor);
     const { size, data, orm } =
         t.kind === 'wrap'

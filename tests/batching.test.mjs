@@ -160,6 +160,27 @@ function fixture() {
             hidden: { ...p.scenes.lamps.nodes.hidden, parent: 'rail' },
         },
     });
+    // Seven common lamps plus one on each side. The middle piece alone
+    // sees nine. The two safe pairs are interleaved in the source.
+    const point = (x) => ({
+        position: [x, 0, 0],
+        light: { color: '#ffc080', energy: 1, range: 0.3 },
+    });
+    p.scenes.crowded = {
+        camera,
+        nodes: {
+            left: cube([-1, 0, 0]),
+            right: cube([1, 0, 0]),
+            center: cube([0, 0, 0]),
+            west: cube([-0.9, 0.5, 0]),
+            east: cube([0.9, 0.5, 0]),
+            common: { ...p.scenes.lamps.nodes.lamp, repeat: line(7, 0.01) },
+            westLamp: point(-1),
+            eastLamp: point(1),
+            middleLamp: point(0),
+            hidden: { ...point(0), hidden: true },
+        },
+    };
     p.scenes.distant = region();
     // Batch bounds reach x=1.17. A lamp at 2.4 misses the pair on
     // fixed axes. The same cube rotated through 45 degrees reaches it.

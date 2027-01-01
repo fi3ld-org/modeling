@@ -1,9 +1,24 @@
 import { check, dictionary, numbers, only } from './checks.ts';
 
-const presets = ['rain', 'wind', 'surf', 'tick', 'click', 'paper', 'step', 'bell'] as const;
+const presets = [
+    'rain',
+    'wind',
+    'surf',
+    'tick',
+    'click',
+    'paper',
+    'step',
+    'bell',
+    'engine',
+    'skid',
+    'impact',
+    'boost',
+] as const;
 
 /** A local sound effect. Pitch scales the resonances, not the clock or duration.
- * Rain, wind, surf and tick loop by default. Playback always requires audio. */
+ * Engine and skid are continuous driving voices. Impact and boost respond
+ * once per contact or burst. Leave loop and autostart unset for automatic
+ * physics control. Explicit loop settings keep a preset under cue control. */
 export type Sound = {
     preset: (typeof presets)[number];
     seed?: number;
@@ -17,7 +32,7 @@ export type Sound = {
 
 /** Same defaults as the player's sound bank. */
 export function isLoop(sound: Sound) {
-    return sound.loop ?? ['rain', 'wind', 'surf', 'tick'].includes(sound.preset);
+    return sound.loop ?? ['rain', 'wind', 'surf', 'tick', 'engine', 'skid'].includes(sound.preset);
 }
 
 export function validateSounds(value: unknown): asserts value is Record<string, Sound> {

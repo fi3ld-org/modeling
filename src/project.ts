@@ -1,7 +1,9 @@
 import {
     check,
+    failAt,
     finiteJson,
-    id,
+    fitsUtf8,
+    isId,
     MAX_PROJECT_BYTES,
     only,
     record,
@@ -29,6 +31,7 @@ import {
 import { applyNurbsEdit } from './geometry/nurbsEdit.ts';
 import { pullSurface } from './nurbsControl.ts';
 import { packPaint } from './packPaint.ts';
+import { encodeBufferMesh, planBufferMesh } from './buffer.ts';
 
 export function emptyProject(): Project {
     return {
@@ -47,13 +50,7 @@ export function emptyProject(): Project {
 }
 
 export function parseProject(text: string): unknown {
-    check(
-        typeof text === 'string' &&
-            text.length <= MAX_PROJECT_BYTES &&
-            (text.length <= MAX_PROJECT_BYTES / 3 ||
-                new TextEncoder().encode(text).length <= MAX_PROJECT_BYTES),
-        'source length'
-    );
+    check(typeof text === 'string' && fitsUtf8(text, MAX_PROJECT_BYTES), 'source length');
     return JSON.parse(text);
 }
 export function readExpandedProject(text: string): Project {
@@ -137,11 +134,13 @@ function write<T>(
 
 // Generated parts only exist in the expanded view. A protected addition
 // must not silently become an override, even for a forward-referenced recipe.
-function checkAdditions(next: Project, additions: Map<string, Set<string>>) {
-    if (![...additions.keys()].some((name) => next.models[name]?.generator))
-        return validateProject(next);
+function checkAdditions(
+    next: Project,
+    additions: Map<string, Set<string>>,
+    previous: GeneratorCache
+) {
     const expanded = new GeneratorCache();
-    checkedCompilation(next, { previous: new GeneratorCache(), next: expanded });
+    checkedCompilation(next, { previous, next: expanded });
     for (const [name, keys] of additions) {
         const generated = expanded.models.get(name);
         if (generated)
@@ -149,9 +148,35 @@ function checkAdditions(next: Project, additions: Map<string, Set<string>>) {
     }
 }
 
+// A batch may replace an invalid intermediate node. Attribute only final
+// reference failures to the surviving write, without echoing the bad value.
+function explainReference(next: Project, steps: readonly Edit[], reason: unknown): never {
+    if (reason instanceof Error) {
+        const field = (['parent', 'mesh', 'model', 'material'] as const).find(
+            (key) => reason.message === 'Invalid simulation ID for ' + key
+        );
+        if (field) {
+            for (let i = steps.length - 1; i >= 0; i--) {
+                const step = steps[i];
+                if (step.op !== 'node' || !step.value) continue;
+                const name = step.scene ?? step.model;
+                if (!isId(name)) continue;
+                const scope = step.scene ? 'scenes' : 'models';
+                const node = next[scope][name]?.nodes?.[step.id];
+                if (node === step.value && node[field] !== undefined && !isId(node[field]))
+                    failAt(`edits[${i}] node ${scope}.${name}.nodes.${step.id}.${field}`, reason);
+            }
+        }
+    }
+    throw reason;
+}
+
 /** Commit the entire batch or keep the input untouched. Forward references within a batch are legal. */
 export function editProject(project: Project, edits: readonly Edit[]): Project {
-    validateProject(project);
+    // Keep generated products private to this transaction. Both validations
+    // still check all authored data and resolve references against their own snapshot.
+    const previous = new GeneratorCache();
+    checkedCompilation(project, { previous: new GeneratorCache(), next: previous });
     check(Array.isArray(edits) && edits.length > 0 && edits.length <= 512, 'batch');
     finiteJson(edits);
     const next = structuredClone(project);
@@ -161,8 +186,9 @@ export function editProject(project: Project, edits: readonly Edit[]): Project {
     let remainingPaintFaces = 65536;
     let remainingLayerEdits = 32;
     let remainingRealizations = 32;
-    for (const step of structuredClone(edits) as readonly Edit[]) {
-        id(step.id);
+    const steps = structuredClone(edits) as readonly Edit[];
+    for (const [index, step] of steps.entries()) {
+        check(isId(step.id), `ID at edits[${index}].id`);
         switch (step.op) {
             case 'generate': {
                 only(step, 'op id value', 'generate');
@@ -222,6 +248,44 @@ export function editProject(project: Project, edits: readonly Edit[]): Project {
                     only(step, 'op id index', 'sculpt layer removal');
                     next.meshes[step.id] = removeSculptLayer(mesh, step.index);
                 }
+                break;
+            }
+            case 'packMesh': {
+                only(step, 'op id', 'packMesh');
+                const mesh = reference(step.id, next.meshes, 'mesh');
+                if (mesh.kind === 'buffer') break;
+                check(mesh.kind === 'mesh', 'packMesh requires an inline mesh');
+                const { modifiers, ...base } = mesh;
+                // Only whole-mesh planar projection is guaranteed not to split
+                // render slots. Preserve it as an edit, never bake it into UVs.
+                check(
+                    modifiers === undefined ||
+                        (Array.isArray(modifiers) &&
+                            modifiers.every(
+                                (m) =>
+                                    m?.kind === 'projectUV' &&
+                                    m.projection === 'planar' &&
+                                    m.faces === undefined
+                            )),
+                    'packMesh supports only whole-mesh planar UV modifiers'
+                );
+                const estimate = estimateMesh(base);
+                remainingCorners -= estimate.triangles * 3 + estimate.vertices;
+                check(remainingCorners >= 0, 'packMesh batch budget');
+                const packed = encodeBufferMesh(buildMesh(base));
+                // The buffer infers smooth copies from equal positions and normals.
+                // Independent coplanar slots must stay independent on later edits.
+                const seams = planBufferMesh(packed).create().seams;
+                const authored = base.smoothSeams ?? [];
+                if (!authored.length && seams.size) packed.independent = true;
+                else
+                    check(
+                        seams.size === authored.length &&
+                            authored.every(([slot, first]) => seams.get(slot) === first),
+                        'packMesh would change smooth seam groups'
+                    );
+                if (modifiers) packed.modifiers = modifiers;
+                next.meshes[step.id] = packed;
                 break;
             }
             case 'quadCage': {
@@ -463,6 +527,8 @@ export function editProject(project: Project, edits: readonly Edit[]): Project {
                     (step.scene === undefined) !== (step.model === undefined),
                     'choose one scene or model'
                 );
+                const field = step.scene !== undefined ? 'scene' : 'model';
+                check(isId(step[field]), `ID at edits[${index}] ${step.op} ${step.id}.${field}`);
                 const owner =
                     step.scene !== undefined
                         ? reference(step.scene, next.scenes, 'scene')
@@ -500,6 +566,10 @@ export function editProject(project: Project, edits: readonly Edit[]): Project {
                 throw new Error('Unsupported simulation edit');
         }
     }
-    checkAdditions(next, additions);
+    try {
+        checkAdditions(next, additions, previous);
+    } catch (reason) {
+        explainReference(next, steps, reason);
+    }
     return next;
 }

@@ -25,7 +25,7 @@ export type PixelMaps = {
     height?: Uint8Array;
     wrap?: WrapReport;
 };
-export function texturePixels(t: Exclude<Texture, { kind: 'wrap' }>): PixelMaps {
+export function texturePixels(t: Exclude<Texture, { kind: 'wrap' | 'image' }>): PixelMaps {
     const size = t.size ?? 128;
     const ink = t.strokes !== undefined ? prepareInk(t.strokes, size) : undefined;
     if (t.kind === 'print') {

@@ -1,4 +1,5 @@
-import type { CompiledProject } from '../compile.ts';
+import { pngChecksum } from '../imageHeader.ts';
+import type { PixelMaps } from '../texture.ts';
 import { rgba } from '../rgba.ts';
 
 // https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html
@@ -27,17 +28,12 @@ function pngChunk(type: string, data: Uint8Array) {
     const bytes = concat([new Uint8Array(4), text.encode(type), data, new Uint8Array(4)]);
     const view = new DataView(bytes.buffer);
     view.setUint32(0, data.length);
-    let crc = -1;
-    for (let i = 4; i < bytes.length - 4; i++) {
-        crc ^= bytes[i];
-        for (let bit = 0; bit < 8; bit++) crc = (crc >>> 1) ^ (crc & 1 ? 0xedb88320 : 0);
-    }
-    view.setUint32(bytes.length - 4, ~crc);
+    view.setUint32(bytes.length - 4, pngChecksum(bytes.subarray(4, -4)));
     return bytes;
 }
 
 /** Portable RGB(A) encoding with stored DEFLATE blocks. No canvas, platform codec or external URI. */
-export function png({ size, data, alpha }: CompiledProject['textures'][string]) {
+export function png({ size, data, alpha }: PixelMaps) {
     const head = new Uint8Array(13);
     const view = new DataView(head.buffer);
     view.setUint32(0, size);

@@ -119,6 +119,11 @@ func select(index:int,seconds:float,time:float)->bool:
     current=index
     return true
 
+func restore()->void:
+    for slot in slots:
+        if slot.property=="weights":slot.morph.set_weights(slot.rest)
+        else:slot.node.set(slot.property,slot.rest)
+
 func pose(time:float)->void:
     if current<0 or not is_finite(time):return
     var f:=_amount(time)

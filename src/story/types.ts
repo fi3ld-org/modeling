@@ -50,11 +50,59 @@ export type StoryAction = StoryEffect & {
     command?: 'new' | 'continue' | 'pause' | 'resume' | 'menu' | 'mute';
     mutedLabel?: string;
 };
+/** A route is active only on its controller page. Stops can be moving.
+ * A player must stay below maxSpeed inside a stop for its hold time. */
+export type RouteStop = {
+    node: string;
+    label: string;
+    radius?: number;
+    maxSpeed?: number;
+    hold?: number;
+    /** Destination anchor for this stop's transfer. */
+    recipient?: string;
+    /** Assign existing story facts immediately on delivery. */
+    set?: Record<string, number>;
+    /** Assign recipient reactions once the prop lands, including on recovery. */
+    setOnArrival?: Record<string, number>;
+    sound?: string;
+    seconds?: number;
+};
+export type StoryRoute = {
+    stops: RouteStop[];
+    /** Root anchor for the player's position and heading on route entry. */
+    startAt?: string;
+    /** Press action within this radius to skip the speed and dwell requirements. */
+    express?: { label: string; radius: number; seconds?: number; sound?: string; result?: string };
+    /** One reusable prop flies from an anchor to each authored recipient. */
+    transfer?: { node: string; from: string; duration: number; height: number };
+    finish: string;
+    seconds?: number;
+    timeout?: string;
+    impactSeconds?: number;
+    /** World X,Z center lines to display on the driving map. */
+    roads?: [number, number][][];
+    /** Set onMap to show remaining pickups on the optional road map. */
+    pickups?: {
+        nodes: string[];
+        radius?: number;
+        sound?: string;
+        seconds?: number;
+        onMap?: boolean;
+    };
+    /** Integer results written to existing story variables, only on exit. */
+    collected?: string;
+    remaining?: string;
+    completed?: string;
+    /** Optional localized label shown while approaching too quickly. */
+    slow?: string;
+};
 export type StoryPage = {
     layout?: 'title' | 'play' | 'caption' | 'dialog' | 'end';
     align?: 'left' | 'center' | 'right';
     kicker?: string;
     title?: string;
+    /** Optional texture for a menu heading. Title stays available to nonvisual clients. */
+    titleArt?: string;
     text?: string;
     hint?: string;
     view?: string;
@@ -63,8 +111,9 @@ export type StoryPage = {
     transition?: number;
     /** World-space control point for a quadratic dolly into this page's view. */
     via?: Vec3;
-    /** Forward non-UI input to the live walk, fly or sail controller. */
+    /** Forward non-UI input to the live walk, drive, fly or sail controller. */
     controller?: boolean;
+    route?: StoryRoute;
     /** Opt transient cutaways out of human save points. */
     checkpoint?: boolean;
     actions?: Record<string, StoryAction>;

@@ -1,4 +1,5 @@
 import { check, dictionary, id, only, record, reference, without } from './checks.ts';
+import { bakeProgram, type Program } from './program/index.ts';
 import { generateField, validateField, type Field } from './fields/index.ts';
 import { bakeSurf, validateSurf, type Surf } from './surf/index.ts';
 import { bakeParticles, validateParticles, type Particles } from './particles/index.ts';
@@ -8,6 +9,7 @@ import type { Geometry, MeshEstimate } from './geometry/types.ts';
 /** Local ids are stable within a model. A generated clip and its mesh names
  * live in the file namespace, so colliding definitions are never overwritten. */
 export type Generator =
+    | ({ kind: 'program' } & Omit<Program, 'id'>)
     | ({ kind: 'field' } & Field)
     | ({ kind: 'particles' } & Omit<Particles, 'id'>)
     | ({ kind: 'surf' } & Omit<Surf, 'id'>);
@@ -18,11 +20,23 @@ type Product = {
     clip?: Clip;
     diagnostics: object;
 };
-function generate(p: Project, name: string, recipe: Generator, cached?: Product): Product {
+function generate(
+    p: Project,
+    name: string,
+    recipe: Generator,
+    cached?: Product,
+    remainingOperations?: number
+): Product {
     id(name);
     record(recipe, 'model generator');
     check(!Object.hasOwn(recipe, 'id'), 'the model names its generator');
     switch (recipe.kind) {
+        case 'program':
+            // Programs depend only on their own numeric inputs. Materials and
+            // overrides are still validated in the expanded project.
+            return (
+                cached ?? bakeProgram({ ...without(recipe, 'kind'), id: name }, remainingOperations)
+            );
         case 'field': {
             const field = without(recipe, 'kind');
             validateField(field, p);
@@ -100,6 +114,7 @@ export function expandGenerators(p: Project, pass?: GeneratorPass) {
     dictionary(p.clips, 128, 'clips');
     dictionary(p.meshes, 256, 'meshes');
     let remaining = 2_000_000;
+    let operations = 8_000_000;
     for (const name of names) {
         const model = p.models[name];
         only(model, 'nodes clips generator', 'generated model');
@@ -110,7 +125,11 @@ export function expandGenerators(p: Project, pass?: GeneratorPass) {
         const match = last && sameRecipe(last.recipe, recipe) ? last : undefined;
         // Even a hit validates the recipe against today's prototypes, then
         // reapplies overrides and namespace checks and charges the full cost.
-        const product = generate(p, name, recipe, match?.product);
+        const product = generate(p, name, recipe, match?.product, operations);
+        if (recipe.kind === 'program') {
+            const report = product.diagnostics as ReturnType<typeof bakeProgram>['diagnostics'];
+            check((operations -= report.operations) >= 0, 'program project operation budget');
+        }
         const cost = match?.cost ?? JSON.stringify(product).length;
         remaining -= cost;
         check(remaining >= 0, 'generated geometry budget');

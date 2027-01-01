@@ -4,6 +4,7 @@ import { GeneratorCache, type GeneratorPass } from './generators.ts';
 import { buildMesh, type Mesh } from './geometry/index.ts';
 import { opticalProfile, type OpticalProfile } from './geometry/optics.ts';
 import { booleanMesh, type SolidEngine } from './solid.ts';
+import type { ImageSource, ImageSize } from './image.ts';
 import { randomSource, type PixelMaps } from './texture.ts';
 import { compileTextures, type TextureCache } from './projectTextures.ts';
 import type { Clip, Model, Part, Project, Repeat, Scene, Track, Transform, Vec3 } from './types.ts';
@@ -39,7 +40,7 @@ export type CompiledProject = {
     /** Derived only for active, transmissive solids. Omitted from saved source. */
     optics?: { profiles: Record<string, OpticalProfile>; materials: string[] };
     materials: Project['materials'];
-    textures: Record<string, PixelMaps>;
+    textures: Record<string, PixelMaps | (ImageSource & { wrap?: never })>;
     scenes: Record<string, Stage>;
     takes?: Project['takes'];
     panoramas?: Project['panoramas'];
@@ -188,7 +189,12 @@ function layout(p: Project, s: Scene, meshes: Record<string, Mesh>) {
     return { nodes, channels };
 }
 
-export type CompileOptions = { loadSolids?: SolidEngine; signal?: AbortSignal };
+export type CompileOptions = {
+    loadSolids?: SolidEngine;
+    signal?: AbortSignal;
+    /** Cap image upload dimensions for a preview without editing the original or changing GLB output. */
+    imageSizeLimit?: ImageSize;
+};
 type Resource<T> = { key: string; value: T };
 type GeometryResource = Resource<CompiledMesh> & { base: Mesh; quality?: string };
 
@@ -284,7 +290,8 @@ export class ProjectCompiler {
             p.textures,
             next,
             this.textures,
-            options.signal
+            options.signal,
+            options.imageSizeLimit
         );
         // All local inputs are validated above. Expansion reads the models,
         // animation tracks and mesh counts, but never a material or a camera.

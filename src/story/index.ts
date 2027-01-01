@@ -9,6 +9,7 @@ import {
     reference,
     vector,
 } from '../checks.ts';
+import { validateRoute } from './route.ts';
 import { validateLighting } from '../lighting.ts';
 import { isLoop } from '../sound.ts';
 import { resolvePart } from '../instances.ts';
@@ -174,7 +175,7 @@ export function validateStory(story: Story, scene: Scene, project: Project) {
     function page(page: StoryPage, paused: boolean) {
         only(
             page,
-            'layout align kicker title text hint view lighting transition via controller checkpoint actions order rules',
+            'layout align kicker title titleArt text hint view lighting transition via controller route checkpoint actions order rules',
             'story page'
         );
         if (page.layout !== undefined)
@@ -185,6 +186,13 @@ export function validateStory(story: Story, scene: Scene, project: Project) {
             const value = page[key];
             if (value !== undefined)
                 sentence(value, { kicker: 100, title: 140, text: 1024, hint: 240 }[key]);
+        }
+        if (page.titleArt !== undefined) {
+            check(
+                page.title && ['title', 'dialog', 'end'].includes(page.layout ?? ''),
+                'title art requires a menu and title text'
+            );
+            reference(page.titleArt, project.textures, 'title art');
         }
         if (page.controller !== undefined) {
             check(typeof page.controller === 'boolean', 'controller flag');
@@ -216,6 +224,13 @@ export function validateStory(story: Story, scene: Scene, project: Project) {
             } catch (reason) {
                 failAt('action.' + key, reason);
             }
+        }
+        if (page.route !== undefined) {
+            check(
+                page.controller && !page.rules && (!page.layout || page.layout === 'play'),
+                'a route needs a play page with controller and no other rules'
+            );
+            validateRoute(page.route, scene, story, sentence, project);
         }
         if (page.rules !== undefined) {
             check(!paused && Array.isArray(page.rules) && page.rules.length <= 32, 'story rules');

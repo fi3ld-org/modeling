@@ -194,6 +194,43 @@ Check the actual counts, estimated errors and local distance thresholds in
 Picking, editing, physics and GLB export keep the full mesh. `removeLevels`
 clears the requests for that mesh.
 
+## Parametric mesh programs
+
+A `program` generator keeps a small mathematical surface editable. For
+example, after declaring a material called `enamel`, use this edit and
+place the resulting model on a node.
+
+```js
+const edit = {
+    op: 'generate', id: 'bell',
+    value: {
+        kind: 'program', material: 'enamel', params: { width: 0.4 },
+        source: [
+            'patch sleeve(48,24) wrapU {',
+            '  let angle = u*tau;',
+            '  let radius = width*(0.6 + 0.4*sin(v*pi));',
+            '  point(radius*sin(angle), v, radius*cos(angle));',
+            '}',
+        ],
+    },
+};
+```
+
+The [parser](src/program/parse.ts) accepts math expressions and local
+bindings. Each named patch samples a rectangular grid, including its
+boundary, with `u` and `v` in [0,1]. Optional `wrapU`, `wrapV`, `flip`,
+`material` and `repeat` describe the seam, orientation, slots and copies.
+Use `i` and `n` for repeat index and count. The evaluator bounds input,
+samples and arithmetic. It has no host scripting, file or network access.
+Inspect seams and orientation before realizing the generator.
+
+For a large explicit mesh, `{op: 'packMesh', id: 'panel'}` converts inline
+arrays to a float32 vertex buffer and index data. This reduces the number of
+structured values. Serialized bytes can grow. A packed buffer retains separate
+hard edges. Existing buffers are unchanged. Only whole-mesh planar UV
+projection modifiers are supported, and incompatible smooth seams are rejected.
+See the [round-trip tests](tests/pack-mesh.test.mjs).
+
 ## Curved sheets
 
 For a sail or a hull panel, use a [NURBS patch](src/geometry/README.md#nurbs-patches).
@@ -391,6 +428,18 @@ console.log(result.textures.grain.wrap)
   0..1. Limits are 32,768 triangles per projected mesh, 16 projections per
   project and the usual shared limit of 2,097,152 texels. ProjectCompiler
   reuses unchanged maps across camera and pose edits.
+
+## Use an encoded texture
+
+Pass `encodeImage({size: 2048, credit, base: pngBytes, alpha: true})` a PNG
+or JPEG Uint8Array. Add optional normal, ORM, height and occlusion image
+planes. The player decodes them at their aspect ratio, caps the longest
+edge at `size` and builds mipmaps. Use the compiler option `imageSizeLimit`
+to try a lower ceiling without rewriting the source. Keep all dimensions
+within 4096 and the original planes within 64 Mi pixels combined.
+The serialized project still has its own byte limit. Use a paintable raster
+or photo source for strokes. Encoded planes preserve the imported images.
+See [validation and round trips](tests/image-source.test.mjs).
 
 ## Paint a texture
 
@@ -697,6 +746,47 @@ For fabric, add [`--bake-cloth`](src/gltf/README.md#recorded-fabric) to a timed
 GLB export and set `GODOT` to a native executable. This records the actual
 player poses, including pinned fabric attached to a moving parent.
 Use the player to check actual collisions, timing and gameplay.
+
+### Drive and deliver
+
+Use a `game` with `mode: 'drive'`, a player node, speed and optional
+acceleration, turn rate and `drive` settings. Start with a chase camera
+behind the vehicle. The fixed-step controller handles steering, grip, slope,
+braking, reverse, inertia and jump landings. Set `drive.boost` to reward
+a slide. Hold Space in a fast turn and release while moving. On a
+touchscreen, steer with one finger and brake with a second. Use
+`driver: 'odometer'` on a wheel spin with its circumference as period.
+Pose channels include slide, brake, boost and impact. Scale amounts are
+additive. Engine, skid, boost and impact sounds can follow the controller.
+
+A story page with `layout: 'play'` and `controller: true` can include a
+[route](src/story/route.ts). Give it ordered stops and a finish page.
+Use an optional `startAt` marker to share one world across routes. Each stop
+has a scene node, label and optional radius, maxSpeed and hold. Time, timeout,
+collision penalties, a road map, pickup nodes and result variables are
+independent options. R recovers at the last delivery. For a fast handoff,
+set `express` with a label and radius. Trigger it with E, the touch action
+or a single `action: true` step. A `transfer` with a prop, source part,
+duration and height animates a throw to a recipient node at each stop.
+The route owns the prop's root pose. Children can move locally, for example
+to flap a pair of wings. Use `set` at a stop for an immediate change and
+`setOnArrival` for a reaction when the recipient gets the prop. The final
+throw completes even when the remaining time expires during its arc.
+Set `pickups.onMap` to show remaining collectibles on authored roads.
+See [delivery checks](tests/delivery.test.mjs).
+
+A title, dialogue or ending can use a texture ID for `titleArt`. Keep the
+title text too. A named lighting look can animate direction, fog, sky,
+horizon and ground in addition to lamp and material changes. Use compatible
+backgrounds when changing the sky. In web playback, changes to a procedural
+sky finish the small reflection map on the same frame so accelerated takes
+can stop at the same lighting as an ordinary run.
+
+On a drive title with a chase camera the player prepares the opening street
+offscreen. If all local lights start hidden and have no shadows, it can also
+prepare the lit materials and headlight passes. This trades startup time for
+fewer shader compilations on the first turn or change of lighting. The player
+never needs to move the vehicle or advance the story to do this.
 
 ### Save and replay a take
 

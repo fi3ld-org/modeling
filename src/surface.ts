@@ -66,13 +66,14 @@ export function surfaceAtHit(project: CompiledProject, hit: SurfaceHit) {
             : reference(hit.material, project.materials, 'hit material');
     if (!material?.texture || material.water) return base;
     const texture = material.texture;
-    const { size, data, normal, orm, height, alpha } = reference(
-        texture,
-        project.textures,
-        'hit texture'
-    );
+    const map = reference(texture, project.textures, 'hit texture');
     const scale = material.uvScale ?? 1;
     const textureUV: Point2 = [wrap(uv[0] * scale), wrap(uv[1] * scale)];
+    // Compressed originals are decoded only by the player. Preserve the
+    // exact hit and UV without claiming to have sampled their pixels.
+    if ('kind' in map)
+        return { ...base, texture, textureUV, ...(scale !== 1 && { uvScale: scale }) };
+    const { size, data, normal, orm, height, alpha } = map;
     const [x, y] = textureUV.map((v) => Math.min(size - 1, Math.floor(v * size)));
     const i = 3 * (y * size + x);
     const color =

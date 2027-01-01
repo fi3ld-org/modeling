@@ -22,11 +22,13 @@ type AuthoredUse = {
         | 'clips'
         | 'story.clips'
         | 'story.materials'
+        | 'story.titleArt'
         | 'from'
         | 'source';
     node?: string;
     index?: number;
     look?: string;
+    page?: string;
 };
 
 type Via =
@@ -257,6 +259,12 @@ function analyze(p: Project, q: UsageQuery, offset: number, limit: number) {
         const plan = definition('scenes', name, scene);
         scenes.set(name, plan);
         if (!scene.story) continue;
+        if (q.collection === 'textures') {
+            for (const page of Object.keys(scene.story.pages).sort()) {
+                if (scene.story.pages[page].titleArt === q.id)
+                    record({ collection: 'scenes', id: name, field: 'story.titleArt', page });
+            }
+        }
         if (q.collection === 'materials') {
             for (const look of Object.keys(scene.story.lighting ?? {}).sort()) {
                 const palette = scene.story.lighting![look].materials;

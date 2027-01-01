@@ -14,6 +14,14 @@ export {
 } from './import/index.ts';
 export { MAX_PROJECT_BYTES } from './checks.ts';
 export * from './types.ts';
+export {
+    encodeImage,
+    validateImage,
+    type ImageSource,
+    type ImageSize,
+    type ImageMaps,
+    type ImagePlane,
+} from './image.ts';
 export * from './fabric.ts';
 export type { Film } from './film.ts';
 export type { Lighting } from './lighting.ts';
@@ -29,6 +37,7 @@ export { type Shaft, type Halo, validateShaft, validateHalo } from './shaft.ts';
 export { type Sound, validateSounds } from './sound.ts';
 export { type Panorama, encodePanorama, decodePanorama, validatePanorama } from './panorama.ts';
 export * from './fields/index.ts';
+export { bakeProgram, type Program } from './program/index.ts';
 export { inspectGenerator, type Generator } from './generators.ts';
 export { bakeSurf, validateSurf, type Surf } from './surf/index.ts';
 export * from './pbr/index.ts';

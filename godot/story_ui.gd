@@ -1,10 +1,16 @@
 extends "res://story_type.gd"
 
+const RouteUI=preload("res://route_ui.gd")
+
 # Game content, including its text, lives on a separate canvas layer. The
 # overlay uses the same authored IDs as take playback and never reads input
 # while a command owns the viewport.
 const Pick=preload("res://observation.gd")
 signal activate(key:String)
+signal deliver
+var delivery_area:=Rect2()
+var delivery_pointers:={}
+
 var surfaces:={}
 var story
 var options:={}
@@ -25,6 +31,8 @@ func bind(source)->void:
 
 func refresh()->void:
     if not story:return
+    delivery_area=Rect2()
+    if not story.controls_player():delivery_pointers.clear()
     var previous:=options
     options=story.available()
     if not options.has(selected):selected=""
@@ -37,7 +45,7 @@ func refresh()->void:
         hits.clear()
         pressed=""
         finger=-2
-    has_points=options.values().any(func(a):return a.has("at") or a.has("node"))
+    has_points=story.route!=null or options.values().any(func(a):return a.has("at") or a.has("node"))
     queue_redraw()
 
 func advance()->void:
@@ -100,11 +108,32 @@ func shortcut(code:int,reverse:bool)->bool:
         queue_redraw()
         return true
     if code in [KEY_ENTER,KEY_KP_ENTER,KEY_SPACE]:
+        # While driving these keys belong to action and brake, even when
+        # Tab or a previous page left the pause shortcut selected.
+        if walking and keys.size()==1 and options[keys[0]].get("command")=="pause":return false
         if selected!="":return choose(selected)
         if walking:return false
         for k in keys:
             if not options[k].has("dock"):return choose(k)
     return false
+
+# Commit on contact while the rider is in range. Capture only that pointer
+# through release, even if the prompt disappears during the delivery.
+func delivery_input(event:InputEvent)->bool:
+    if event is InputEventScreenDrag:return delivery_pointers.has(event.index)
+    if event is InputEventMouseMotion and delivery_pointers.has(-1):return true
+    if not (event is InputEventScreenTouch or (event is InputEventMouseButton and event.button_index==MOUSE_BUTTON_LEFT)):
+        return false
+    var index:int=event.index if event is InputEventScreenTouch else -1
+    if not event.pressed:return delivery_pointers.erase(index)
+    # A pointer ID may be recycled after the pane lost focus.
+    delivery_pointers.erase(index)
+    if not delivery_area.has_point(event.position) or not story.controls_player():return false
+    var route=story.route
+    if not route or not route.config.has("express"):return false
+    delivery_pointers[index]=true
+    if route.express_ready and not event.canceled:deliver.emit()
+    return true
 
 func input(event:InputEvent)->bool:
     if not visible or not story:return false
@@ -113,6 +142,7 @@ func input(event:InputEvent)->bool:
         if shortcut(event.keycode,event.shift_pressed):return true
         return block
     if event.device==InputEvent.DEVICE_ID_EMULATION:return block
+    if (delivery_area.has_area() or not delivery_pointers.is_empty()) and delivery_input(event):return true
     if event is InputEventMouseMotion:
         focus_at(event.position)
         return block or finger==-1
@@ -217,13 +247,25 @@ func menu(page:Dictionary,items:Array)->void:
     var gap:=minf(24.0*unit,available*0.041)
     var h:=maxf(38.0,minf(50*unit,available*0.12))
     var buttons:float=items.size()*(h+gap*0.46)
-    var total:float=(gap+17*unit if kicker else 0.0)+(display_font.get_height(fs) if title else 0.0)+(gap*0.5+text_h if text else 0.0)+gap*1.5+buttons
+    var chrome:float=(gap+17*unit if kicker else 0.0)+(gap*0.5+text_h if text else 0.0)+gap*1.5+buttons
+    var art:Texture2D=story.host.maps.get(page.get("titleArt",""))
+    var art_size:=Vector2.ZERO
+    if art:
+        var native_size:=art.get_size()
+        var max_height:=maxf(0.0,minf(available-chrome,available*0.45))
+        art_size=native_size*minf(width/native_size.x,max_height/native_size.y)
+        if art_size.y<16.0:art=null
+    var total:float=chrome+(art_size.y if art else display_font.get_height(fs) if title else 0.0)
     var y:=top_edge+0.5*(available-total)+(0.10*available if narrow and not dialog else 0.0)
     y=maxf(top_edge,minf(y,size.y-total-bottom_edge))
     if kicker:
         spaced(kicker,x,y,roundi(13*unit),width,center)
         y+=gap+17*unit
-    if title:
+    if art:
+        var corner:=Vector2(x-art_size.x*0.5 if center else x,y)
+        draw_texture_rect(art,Rect2(corner.round(),art_size),false)
+        y+=art_size.y
+    elif title:
         text_line(title,x,y,fs,display_font,PAPER,center)
         y+=display_font.get_height(fs)
     if text:
@@ -301,13 +343,15 @@ func _draw()->void:
     if not story:return
     dimensions()
     paint_at=story.host.elapsed
+    delivery_area=Rect2()
     hits.clear()
     var page:Dictionary=story.shown()
     var items:=[]
     for key in options:
         var a:Dictionary=options[key]
         if not a.has("node") and not a.has("at") and not a.has("dock"):items.append(key)
-    if page.get("layout") in ["title","dialog","end"]:menu(page,items)
+    if story.route and not story.paused:RouteUI.paint(self)
+    elif page.get("layout") in ["title","dialog","end"]:menu(page,items)
     else:scene_text(page,items)
     for key in options:
         var a:Dictionary=options[key]

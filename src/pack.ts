@@ -1,7 +1,8 @@
 import type { CompiledProject, CompiledMesh, Stage } from './compile.ts';
 import { packedSky } from './panorama.ts';
+import type { ImagePlane, ImageSource } from './image.ts';
 import { rgba } from './rgba.ts';
-function base64(input: ArrayBufferView) {
+export function base64(input: ArrayBufferView) {
     const bytes = new Uint8Array(input.buffer, input.byteOffset, input.byteLength);
     // Avoid allocating an argument and a UTF-16 code unit per byte on large
     // texture/mesh transfers. Keep the fallback for older browser engines.
@@ -70,6 +71,9 @@ export type PackedProject<Reuse extends null = never> = Pick<
               size: number;
               data: string;
               rgba?: boolean;
+              encoded?: boolean;
+              ao?: string;
+              occlusion?: number;
               normal?: string;
               orm?: string;
               height?: string;
@@ -77,6 +81,24 @@ export type PackedProject<Reuse extends null = never> = Pick<
         | Reuse
     >;
 };
+
+function packedImage(t: ImageSource) {
+    // Chunks are unpadded and can use the legacy URL-safe alphabet.
+    const wire = (plane: ImagePlane) =>
+        plane.data.join('').replaceAll('-', '+').replaceAll('_', '/') +
+        '='.repeat((3 - (plane.bytes % 3)) % 3);
+    return {
+        encoded: true,
+        size: t.size,
+        data: wire(t.base),
+        ...(t.alpha && { rgba: true }),
+        ...(t.normal && { normal: wire(t.normal) }),
+        ...(t.orm && { orm: wire(t.orm) }),
+        ...(t.ao && { ao: wire(t.ao) }),
+        ...(t.height && { height: wire(t.height) }),
+        ...(t.occlusion !== undefined && { occlusion: t.occlusion }),
+    };
+}
 
 // A small recipe may expand into thousands of repeated instances or tracks.
 // Compare the exact wire data for large lists. An unchanged camera or color
@@ -151,14 +173,16 @@ export function packProject(
                 k,
                 t === acknowledged?.textures[k]
                     ? null
-                    : {
-                          size: t.size,
-                          data: base64(t.alpha ? rgba(t.data, t.alpha) : t.data),
-                          ...(t.alpha && { rgba: true }),
-                          ...(t.normal && { normal: base64(t.normal) }),
-                          ...(t.orm && { orm: base64(t.orm) }),
-                          ...(t.height && { height: base64(t.height) }),
-                      },
+                    : 'kind' in t
+                      ? packedImage(t)
+                      : {
+                            size: t.size,
+                            data: base64(t.alpha ? rgba(t.data, t.alpha) : t.data),
+                            ...(t.alpha && { rgba: true }),
+                            ...(t.normal && { normal: base64(t.normal) }),
+                            ...(t.orm && { orm: base64(t.orm) }),
+                            ...(t.height && { height: base64(t.height) }),
+                        },
             ])
         ),
     };

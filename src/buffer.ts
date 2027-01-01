@@ -15,6 +15,8 @@ export type BufferMesh = {
     vertices: number;
     triangles: number;
     data: string[];
+    /** Keep coincident render slots independent when later edits recompute normals. */
+    independent?: true;
     modifiers?: Modifier[];
 };
 
@@ -101,8 +103,12 @@ export function encodeBufferMesh(mesh: Mesh): BufferMesh {
 
 function read(input: unknown) {
     const recipe = input as BufferMesh;
-    fields(recipe, 'kind vertices triangles data modifiers');
+    fields(recipe, 'kind vertices triangles data independent modifiers');
     requireValue(recipe.kind === 'buffer', 'Expected a buffer mesh');
+    requireValue(
+        !Object.hasOwn(recipe, 'independent') || recipe.independent === true,
+        'Invalid independent buffer flag'
+    );
     const l = layout(recipe.vertices, recipe.triangles);
     try {
         validateChunks(recipe.data, l.bytes);
@@ -156,23 +162,24 @@ export function planBufferMesh(recipe: BufferMesh) {
         const { positions, normals, uvs, indices } = unpack(data);
         const first = new Map<string, number>(),
             seams = new Map<number, number>();
-        for (let i = 0; i < positions.length; i += 3) {
-            const key =
-                positions[i] +
-                ',' +
-                positions[i + 1] +
-                ',' +
-                positions[i + 2] +
-                ',' +
-                normals[i] +
-                ',' +
-                normals[i + 1] +
-                ',' +
-                normals[i + 2];
-            const anchor = first.get(key);
-            if (anchor === undefined) first.set(key, i / 3);
-            else seams.set(i / 3, anchor);
-        }
+        if (!recipe.independent)
+            for (let i = 0; i < positions.length; i += 3) {
+                const key =
+                    positions[i] +
+                    ',' +
+                    positions[i + 1] +
+                    ',' +
+                    positions[i + 2] +
+                    ',' +
+                    normals[i] +
+                    ',' +
+                    normals[i + 1] +
+                    ',' +
+                    normals[i + 2];
+                const anchor = first.get(key);
+                if (anchor === undefined) first.set(key, i / 3);
+                else seams.set(i / 3, anchor);
+            }
         return { positions, indices, uvs, seams, analytic: (_, index) => position(normals, index) };
     }
     return { estimate: data.l.estimate, create };

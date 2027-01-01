@@ -1,3 +1,5 @@
+import type { ImagePlane } from './image.ts';
+import { decodeChunks } from './pbr/raster/chunks.ts';
 import { check, only } from './checks.ts';
 import type { BuiltPart, CompiledProject } from './compile.ts';
 import type { Material, Vec3 } from './types.ts';
@@ -18,7 +20,14 @@ function linear(hex: string) {
     });
 }
 
-type Maps = { base?: number; orm?: number; normal?: number; alpha?: boolean };
+type Maps = {
+    ao?: number;
+    occlusion?: number;
+    base?: number;
+    orm?: number;
+    normal?: number;
+    alpha?: boolean;
+};
 function materialData(m: Material, texture: Maps) {
     const { opacity = 1, energy = 1, uvScale = 1 } = m;
     const info = (index?: number) =>
@@ -50,7 +59,12 @@ function materialData(m: Material, texture: Maps) {
             baseColorTexture: info(texture.base),
             metallicRoughnessTexture: info(texture.orm),
         },
-        occlusionTexture: info(texture.orm),
+        occlusionTexture:
+            texture.occlusion === 0
+                ? undefined
+                : texture.occlusion === undefined
+                  ? info(texture.ao ?? texture.orm)
+                  : { ...info(texture.ao ?? texture.orm), strength: texture.occlusion },
         normalTexture:
             texture.normal === undefined
                 ? undefined
@@ -146,13 +160,30 @@ export function exportGlb(
             texture = textureIds.get(m.texture);
             if (texture === undefined) {
                 const pixels = project.textures[m.texture];
-                const save = (data: Uint8Array, name: string, alpha?: Uint8Array) => {
-                    const bufferView = bin.add(png({ size: pixels.size, data, alpha }));
-                    const source = images.push({ name, bufferView, mimeType: 'image/png' }) - 1;
+                const save = (data: Uint8Array | ImagePlane, name: string, alpha?: Uint8Array) => {
+                    const raw = data instanceof Uint8Array;
+                    const bufferView = bin.add(
+                        raw
+                            ? png({ size: pixels.size, data, alpha })
+                            : decodeChunks(data.data, data.bytes)
+                    );
+                    const source =
+                        images.push({
+                            name,
+                            bufferView,
+                            mimeType: raw ? 'image/png' : data.mimeType,
+                        }) - 1;
                     return textures.push({ source }) - 1;
                 };
                 texture = {
-                    base: save(pixels.data, m.texture, pixels.alpha),
+                    base:
+                        'kind' in pixels
+                            ? save(pixels.base, m.texture)
+                            : save(pixels.data, m.texture, pixels.alpha),
+                    ...('kind' in pixels &&
+                        pixels.ao && { ao: save(pixels.ao, m.texture + ' AO') }),
+                    ...('kind' in pixels &&
+                        pixels.occlusion !== undefined && { occlusion: pixels.occlusion }),
                     alpha: !!pixels.alpha,
                     ...(pixels.orm && { orm: save(pixels.orm, m.texture + ' ORM') }),
                     ...(pixels.normal && { normal: save(pixels.normal, m.texture + ' Normal') }),

@@ -170,6 +170,7 @@ static func snapshot(stage, requested:Array)->Dictionary:
         data.player={"id":stage.game.config.player,"position":array(stage.game.subject.global_position),
             "travel":stage.game.travel,"stride":stage.game.stride,"airborne":stage.game.airborne,
             "velocity":array(stage.game.velocity),"grounded":stage.game.grounded,"resets":stage.game.resets}
+        if stage.game.drive:data.player.drive=stage.game.drive.snapshot()
     var objects:=[]
     for key in requested.slice(0,32):
         if stage.spec.has(key):objects.append(info(stage,key))

@@ -1,5 +1,7 @@
 extends RefCounted
 
+const Transfer=preload("res://transfer.gd")
+
 # Immutable per mesh. Keep the unweighted ArrayMesh for ordinary draws and
 # collision. The weighted surface is shared by all independently posed copies.
 var mesh:ArrayMesh
@@ -16,8 +18,8 @@ func _init(arrays:Array,data:Dictionary,rigid:ArrayMesh=null)->void:
     if rigid:
         mesh=rigid
         return
-    bones=Marshalls.base64_to_raw(data.bones).to_int32_array()
-    weights=Marshalls.base64_to_raw(data.weights).to_float32_array()
+    bones=Transfer.raw(data.bones).to_int32_array()
+    weights=Transfer.raw(data.weights).to_float32_array()
     if bones.size()!=vertices.size()*4 or weights.size()!=bones.size():return
     for i in vertices.size():
         var first:=4*i

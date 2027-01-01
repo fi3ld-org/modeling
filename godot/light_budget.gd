@@ -103,12 +103,9 @@ func sweep(key:String,bounds:AABB):
         key=n.get("parent","")
     return bounds if bounds.is_finite() else null
 
-func fits(parent:String,frame:Transform3D,instances:Array[Transform3D],mesh:Mesh)->bool:
+func fits(parent:String,bounds:AABB)->bool:
     if available<=0:return false
-    var shape:=mesh.get_aabb()
-    var bounds:=instances[0]*shape
-    for i in range(1,instances.size()):bounds=bounds.merge(instances[i]*shape)
-    var sweep_box=sweep(parent,frame*bounds)
+    var sweep_box=sweep(parent,bounds)
     if sweep_box==null:return false
     var slots:=available
     for region in regions:

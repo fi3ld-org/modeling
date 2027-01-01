@@ -5,6 +5,24 @@ import { editProject, emptyProject } from '../src/project.ts';
 import { validateProject } from '../src/validate.ts';
 import { compileProject } from '../src/compile.ts';
 
+test('a menu can draw a project texture and keep an accessible title', async () => {
+    const p = emptyProject();
+    p.textures.poster = { kind: 'grain', colors: ['#ffffff', '#000000'] };
+    const title = { layout: 'title', title: 'The Lab', titleArt: 'poster' };
+    p.scenes.main.story = { start: 'intro', pages: { intro: title } };
+    validateProject(p);
+    const usage = inspectUsage(p, { collection: 'textures', id: 'poster' });
+    assert.deepEqual(usage.authored.items, [
+        { collection: 'scenes', id: 'main', field: 'story.titleArt', page: 'intro' },
+    ]);
+    const result = await compileProject(p);
+    assert.equal(result.scenes.main.story.pages.intro.titleArt, 'poster');
+    for (const change of [{ layout: 'play' }, { title: undefined }, { titleArt: 'missing' }]) {
+        p.scenes.main.story.pages.intro = JSON.parse(JSON.stringify({ ...title, ...change }));
+        assert.throws(() => validateProject(p), /title art/);
+    }
+});
+
 const box = { kind: 'box', size: [1, 1, 1] };
 const camera = { position: [0, 1, 2], target: [0, 0, 0] };
 const line = (count) => ({ kind: 'line', count, step: [1, 0, 0] });

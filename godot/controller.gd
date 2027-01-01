@@ -1,5 +1,7 @@
 extends RefCounted
 
+const Drive=preload("res://drive.gd")
+var drive:Drive
 const Materials=preload("res://materials.gd")
 var surface:={}
 var ocean:ShaderMaterial
@@ -30,13 +32,36 @@ func bind(root:Node3D,settings:Dictionary,model:Node3D,g:float)->void:
     var capsule:=CapsuleShape3D.new()
     capsule.radius=0.32
     capsule.height=1.55
+    if config.mode=="drive":
+        var options:Dictionary=config.get("drive",{})
+        drive=Drive.new(options)
+        capsule.height=options.get("height",1.55)
+        capsule.radius=options.get("radius",0.32)
+        actor.floor_snap_length=clampf(capsule.radius*0.65,0.07,0.45)
     var collision:=CollisionShape3D.new()
     collision.shape=capsule
-    collision.position.y=0.775
+    collision.position.y=capsule.height*0.5
     actor.add_child(collision)
     actor.position=start.origin
     root.add_child(actor)
     actor.set_meta("part",settings.player)
+
+# Return a controller to a known transform without rebuilding the scene.
+func relocate(at:Transform3D,reset_distance:bool)->void:
+    actor.position=at.origin
+    subject.transform=at
+    velocity=Vector3.ZERO
+    actor.velocity=Vector3.ZERO
+    grounded=false
+    speed_ratio=0.0
+    steering=0.0
+    if drive:drive=Drive.new(config.get("drive",{}))
+    if reset_distance:
+        travel=0.0
+        stride=0.0
+        walking=0.0
+        airborne=0.0
+        contacts.clear()
 
 func float_on_water(time:float,heading:float,steer:float,dt:float)->void:
     var stern:=Vector3(sin(heading),0,cos(heading))
@@ -55,7 +80,10 @@ func float_on_water(time:float,heading:float,steer:float,dt:float)->void:
     ocean.set_shader_parameter("vessel",Vector4(origin.x,origin.z,stern.x,stern.z))
     ocean.set_shader_parameter("thrust",throttle)
 
-func move(dt:float,axis:Vector2,lift:float,jump:bool,camera:Camera3D,time:float)->void:
+func advance(dt:float,axis:Vector2,lift:float,jump:bool,camera:Camera3D,time:float)->void:
+    if drive:
+        velocity=drive.advance(self,axis,lift>0.15 or jump,dt)
+        return
     var forward:=-subject.basis.z.normalized()
     var direction:=Vector3.ZERO
     if config.mode=="walk":
@@ -89,6 +117,10 @@ func move(dt:float,axis:Vector2,lift:float,jump:bool,camera:Camera3D,time:float)
         var blend:=1.0-exp(-dt*5.0)
         subject.rotation.z=lerpf(subject.rotation.z,-axis.x*0.52,blend)
         subject.rotation.x=lerpf(subject.rotation.x,0.36*velocity.y/speed,blend)
+
+func move(dt:float,axis:Vector2,lift:float,jump:bool,camera:Camera3D,time:float)->void:
+    advance(dt,axis,lift,jump,camera,time)
+    var speed:float=config.speed
     var before:=actor.position
     var platform:=actor.get_platform_velocity() if grounded else Vector3.ZERO
     actor.velocity=velocity
@@ -102,6 +134,7 @@ func move(dt:float,axis:Vector2,lift:float,jump:bool,camera:Camera3D,time:float)
             var label=target.get_meta("part")
             if not contacts.has(label):contacts.append(label)
     grounded=actor.is_on_floor()
+    var displacement:=Vector3.ZERO
     if config.has("floor") and actor.position.y<=config.floor:
         actor.position.y=config.floor
         velocity.y=maxf(velocity.y,0.0)
@@ -111,10 +144,19 @@ func move(dt:float,axis:Vector2,lift:float,jump:bool,camera:Camera3D,time:float)
         velocity.y=minf(velocity.y,0.0)
     if config.has("bounds"):
         var b:Array=config.bounds
-        actor.position.x=clampf(actor.position.x,b[0],b[2])
-        actor.position.z=clampf(actor.position.z,b[1],b[3])
+        var x:=clampf(actor.position.x,b[0],b[2])
+        var z:=clampf(actor.position.z,b[1],b[3])
+        if drive:
+            if velocity.x*(actor.position.x-x)>0.0:velocity.x=0.0
+            if velocity.z*(actor.position.z-z)>0.0:velocity.z=0.0
+        actor.position.x=x
+        actor.position.z=z
     if actor.position.y<config.get("respawn",-1000.0):
         actor.position=start.origin
+        if drive:
+            subject.transform=start
+            drive=Drive.new(config.get("drive",{}))
+            grounded=false
         velocity=Vector3.ZERO
         resets+=1
         travel=0.0
@@ -126,18 +168,21 @@ func move(dt:float,axis:Vector2,lift:float,jump:bool,camera:Camera3D,time:float)
     else:
         # Measure actual travel. A moving floor or walking against a wall
         # must not make a stationary character run in place.
-        var displacement:=actor.position-before-platform*dt
+        displacement=actor.position-before-platform*dt
         var distance:=Vector2(displacement.x,displacement.z).length()
         var factor:=1.0-exp(-dt*17.0)
         var fraction:=clampf(distance/(dt*speed),0.0,1.0)
         travel+=distance
         speed_ratio=lerpf(speed_ratio,fraction,factor)
         steering=lerpf(steering,axis.x,factor)
-        if config.mode=="walk":
+        if config.mode=="walk" or drive:
             if grounded:stride+=distance
             walking=lerpf(walking,fraction if grounded else 0.0,factor)
             airborne=lerpf(airborne,0.0 if grounded else 1.0,factor)
     subject.position=actor.position
+    if drive:
+        drive.finish(self,displacement,dt)
+        steering=drive.steer
     if config.mode=="sail":
         if surface.is_empty():subject.position.y+=0.1*sin(time*1.8)
         else:float_on_water(time,subject.rotation.y,axis.x,dt)

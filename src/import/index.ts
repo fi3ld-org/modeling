@@ -1,3 +1,4 @@
+import { checkImageSize } from '../image.ts';
 import { encodeBufferMesh } from '../buffer.ts';
 import { check, id, only } from '../checks.ts';
 import { rasterCredit } from '../pbr/raster/index.ts';
@@ -60,8 +61,7 @@ function settings(input: ImportGlbOptions) {
     }
     if (options.textures !== undefined)
         check(['require', 'omit'].includes(options.textures), 'GLB textures');
-    if (options.size !== undefined)
-        check([64, 128, 256, 512].includes(options.size), 'GLB texture size');
+    if (options.size !== undefined) checkImageSize(options.size);
     if (options.decodeImage !== undefined)
         check(typeof options.decodeImage === 'function', 'GLB decodeImage hook');
     if (options.credit !== undefined) options.credit = rasterCredit(options.credit);

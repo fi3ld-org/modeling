@@ -24,6 +24,13 @@ var settled:=false
 # Prevent instancing a target that needs independent properties. Children
 # still batch against that transform, exactly as with a keyframed parent.
 static func retain(scene:Dictionary,animated:Dictionary)->void:
+    for page in scene.story.pages.values():
+        var route:Dictionary=page.get("route",{})
+        if route.has("transfer"):
+            var prop:String=route.transfer.node
+            if not animated.has(prop):animated[prop]={}
+        for key in route.get("pickups",{}).get("nodes",[]):
+            if not animated.has(key):animated[key]={}
     for binding in scene.story.get("bindings",[]):
         var id:String=binding.node
         if not animated.has(id):animated[id]={}
@@ -43,7 +50,7 @@ func bind(stage)->void:
     for b in cfg.get("bindings",[]):
         var object:Node3D=host.parts[b.node]
         if b.has("visible"):
-            visibility.append({"object":object,"when":b.visible})
+            visibility.append({"id":b.node,"object":object,"when":b.visible})
         elif b.has("clips"):
             var mixer:=Mixer.new()
             if mixer.bind(host.stage.mixers[b.node],host.parts,host.skins.instances):
@@ -61,8 +68,9 @@ func bind(stage)->void:
 func close()->void:
     if lighting.restore():Film.refresh_exposure(camera)
 
-func apply(state:Dictionary,matches:Callable,instant:bool)->void:
-    for item in visibility:item.object.visible=matches.call(item.when)
+func apply(state:Dictionary,matches:Callable,instant:bool,protected_visibility:Dictionary={})->void:
+    for item in visibility:
+        if not protected_visibility.has(item.id):item.object.visible=matches.call(item.when)
     for entry in changes:
         var binding:Dictionary=entry.spec
         var value:int=state[binding.variable]

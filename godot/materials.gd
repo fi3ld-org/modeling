@@ -1,23 +1,78 @@
 extends RefCounted
 
+const Transfer=preload("res://transfer.gd")
+
 const SUN_SCALE:=0.27
 const FILL_SCALE:=0.57
 
 const Water=preload("res://water.gd")
 
-static func texture_map(data:Dictionary,key:String)->ImageTexture:
-    var pixels := Marshalls.base64_to_raw(data[key])
-    var format:=Image.FORMAT_R8 if key=="height" else Image.FORMAT_RGB8
+# When a look can turn a lamp or a sign on, keep one standard material
+# shader for both states. Black adds no light. Only use this in the
+# interactive Compatibility player. Other renderers keep their own flags.
+static func fades_emission(scene:Dictionary)->bool:
+    for look in scene.get("story",{}).get("lighting",{}).values():
+        for value in look.get("materials",{}).values():
+            if value.has("emission"):return true
+    return false
+
+# Keep the source compressed until upload. Each plane may have a different
+# aspect or native size. The cap applies before allocating the mip chain.
+static func image_plane(data:Dictionary,key:String)->Image:
+    var pixels:=Transfer.raw(data[key])
+    if pixels.is_empty():return null
+    var format:=Image.FORMAT_R8 if key in ["height","ao"] else Image.FORMAT_RGB8
     if key=="data" and data.get("rgba",false):format=Image.FORMAT_RGBA8
-    var image := Image.create_from_data(int(data.size),int(data.size),false,format,pixels)
-    image.generate_mipmaps(key=="normal")
+    var edge:=int(data.size)
+    if not data.get("encoded",false):
+        return Image.create_from_data(edge,edge,false,format,pixels)
+    var image:=Image.new()
+    var result:=image.load_png_from_buffer(pixels) if pixels[0]==137 else image.load_jpg_from_buffer(pixels)
+    if result!=OK or image.is_empty():return null
+    var longest:=maxi(image.get_width(),image.get_height())
+    if longest>4096:return null
+    image.convert(format)
+    if longest>edge:
+        var ratio:=float(edge)/longest
+        image.resize(maxi(1,roundi(image.get_width()*ratio)),maxi(1,roundi(image.get_height()*ratio)),Image.INTERPOLATE_LANCZOS)
+    return image
+
+static func upload(image:Image,normal:bool=false)->ImageTexture:
+    if image.generate_mipmaps(normal)!=OK:return null
     return ImageTexture.create_from_image(image)
 
+# glTF occlusion strength interpolates the red channel toward white.
+# Do this once at load. Keep the two other ORM channels untouched.
+static func scaled_occlusion(image:Image,strength:float)->ImageTexture:
+    var plane:=image.duplicate() as Image
+    plane.convert(Image.FORMAT_RGBA8)
+    var overlay:=Image.create_empty(plane.get_width(),plane.get_height(),false,Image.FORMAT_RGBA8)
+    overlay.fill(Color(1.0,1.0,1.0,1.0-strength))
+    plane.blend_rect(overlay,Rect2i(Vector2i.ZERO,plane.get_size()),Vector2i.ZERO)
+    plane.convert(Image.FORMAT_R8)
+    return upload(plane)
+
 static func make_texture(data:Dictionary)->ImageTexture:
-    var base:=texture_map(data,"data")
+    var image:=image_plane(data,"data")
+    if image==null:return null
+    var base:=upload(image)
+    if base==null:return null
     if data.get("rgba",false):base.set_meta("alpha",true)
-    for key in ["normal","orm","height"]:
-        if data.has(key):base.set_meta(key,texture_map(data,key))
+    var strength:=float(data.get("occlusion",1.0))
+    for key in ["normal","orm","height","ao"]:
+        if not data.has(key) or (key=="ao" and strength==0.0):continue
+        image=image_plane(data,key)
+        if image==null:return null
+        var ao:bool=key=="ao" or (key=="orm" and not data.has("ao"))
+        if ao and strength>0.0 and strength<1.0:
+            var scaled:=scaled_occlusion(image,strength)
+            if scaled==null:return null
+            base.set_meta("ao",scaled)
+            if key=="ao":continue
+        var texture:=upload(image,key=="normal")
+        if texture==null:return null
+        base.set_meta(key,texture)
+        if ao and strength==1.0:base.set_meta("ao",texture)
     return base
 
 static func build(m:Dictionary,maps:Dictionary) -> Material:
@@ -29,12 +84,13 @@ static func build(m:Dictionary,maps:Dictionary) -> Material:
     if m.has("texture"):
         mat.albedo_texture=maps[m.texture]
         mat.uv1_scale=Vector3.ONE*float(m.get("uvScale",1))
+        if mat.albedo_texture.has_meta("ao"):
+            mat.ao_enabled=true
+            mat.ao_texture=mat.albedo_texture.get_meta("ao")
+            mat.ao_texture_channel=BaseMaterial3D.TEXTURE_CHANNEL_RED
         if mat.albedo_texture.has_meta("orm"):
             var orm:Texture2D=mat.albedo_texture.get_meta("orm")
             mapped=true
-            mat.ao_enabled=true
-            mat.ao_texture=orm
-            mat.ao_texture_channel=BaseMaterial3D.TEXTURE_CHANNEL_RED
             mat.roughness_texture=orm
             mat.roughness_texture_channel=BaseMaterial3D.TEXTURE_CHANNEL_GREEN
             mat.metallic_texture=orm
@@ -148,7 +204,7 @@ static func studio(e:Dictionary,sky:ProceduralSkyMaterial) -> ShaderMaterial:
     return mat
 
 static func make_panorama(data:Dictionary)->ImageTexture:
-    var pixels:=Marshalls.base64_to_raw(data.data)
+    var pixels:=Transfer.raw(data.data)
     var width:=int(data.width)
     var image:=Image.create_from_data(width,width>>1,false,Image.FORMAT_RGBE9995,pixels)
     return ImageTexture.create_from_image(image)

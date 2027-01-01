@@ -1,42 +1,9 @@
-import { check } from '../checks.ts';
+import { check, MAX_PROJECT_BYTES } from '../checks.ts';
 import { at, index, integer } from './reader.ts';
 import type { Glb } from './reader.ts';
-import type { GlbImage, ImportGlbOptions } from './types.ts';
-
-/** Guard the decode hook with declared dimensions from the embedded
- * header. The host decoder must enforce its own allocation limits too. */
-function dimensions(bytes: Uint8Array, mime: GlbImage['mimeType']) {
-    const b = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-    if (mime === 'image/png') {
-        check(
-            bytes.length >= 33 &&
-                b.getUint32(0) === 0x89504e47 &&
-                b.getUint32(4) === 0x0d0a1a0a &&
-                b.getUint32(8) === 13 &&
-                b.getUint32(12) === 0x49484452,
-            'GLB PNG header'
-        );
-        return [b.getUint32(16), b.getUint32(20)];
-    }
-    check(bytes.length >= 4 && b.getUint16(0) === 0xffd8, 'GLB JPEG header');
-    for (let i = 2, k = 0; i + 4 <= bytes.length && k < 4096; k++) {
-        check(bytes[i++] === 255, 'GLB JPEG segment');
-        while (bytes[i] === 255) i++;
-        check(i + 3 <= bytes.length, 'GLB JPEG header length');
-        const code = bytes[i++],
-            size = b.getUint16(i);
-        check(
-            size >= 2 && i + size <= bytes.length && code !== 0xda && code !== 0xd9,
-            'GLB JPEG segment length'
-        );
-        if (code >= 0xc0 && code <= 0xcf && code !== 0xc4 && code !== 0xc8 && code !== 0xcc) {
-            check(size >= 8, 'GLB JPEG frame header');
-            return [b.getUint16(i + 5), b.getUint16(i + 3)];
-        }
-        i += size;
-    }
-    throw new RangeError('GLB JPEG has no supported frame header');
-}
+import type { ImportGlbOptions } from './types.ts';
+import { extraBytes } from '../pbr/raster/chunks.ts';
+import { dimensions } from '../imageHeader.ts';
 
 export function images(doc: Glb, { size = 128, decodeImage }: ImportGlbOptions) {
     const images = doc.list('images', 512);
@@ -99,5 +66,15 @@ export function images(doc: Glb, { size = 128, decodeImage }: ImportGlbOptions) 
         cache.set(info.view, pixels);
         return pixels;
     }
-    return { resolve, read };
+    // Count each copy saved, even when two materials reuse only a subset
+    // of the same input maps. Bound allocation before encoding their chunks.
+    let available = MAX_PROJECT_BYTES;
+    function original(info: ReturnType<typeof resolve>) {
+        const bytes = doc.image(info.view);
+        check((available -= extraBytes(bytes.length)) >= 0, 'GLB original image byte budget');
+        const [width, height] = dimensions(bytes, info.mimeType);
+        check((pixelBudget -= width * height) >= 0, 'GLB original image pixel budget');
+        return bytes;
+    }
+    return { resolve, read, original };
 }

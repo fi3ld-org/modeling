@@ -24,7 +24,8 @@ export type ImportGlbOptions = {
     maxTriangles?: number;
     maxError?: number;
     textures?: 'require' | 'omit';
-    size?: 64 | 128 | 256 | 512;
+    /** 1024 and above keep original PNG/JPEG bytes and cap the player's longest edge. */
+    size?: import('../image.ts').ImageSize;
     credit?: string;
     decodeImage?: (image: GlbImage) => Uint8Array | Promise<Uint8Array>;
 };

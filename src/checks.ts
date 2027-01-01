@@ -34,13 +34,15 @@ export function without<T extends object, K extends keyof T>(source: T, ...keys:
     for (const key of keys) delete data[key];
     return data;
 }
-export function id(value: unknown): asserts value is string {
-    check(
+export function isId(value: unknown): value is string {
+    return (
         typeof value === 'string' &&
-            /^[a-zA-Z][a-zA-Z0-9_-]{0,62}$/.test(value) &&
-            !(value in Object.prototype),
-        'ID'
+        /^[a-zA-Z][a-zA-Z0-9_-]{0,62}$/.test(value) &&
+        !(value in Object.prototype)
     );
+}
+export function id(value: unknown): asserts value is string {
+    check(isId(value), 'ID');
 }
 export function numbers(value: unknown, low: number, high: number, detail: string) {
     check(
@@ -61,7 +63,7 @@ export function color(value: unknown) {
     check(typeof value === 'string' && /^#[a-fA-F0-9]{6}$/.test(value), 'sRGB color');
 }
 export function reference<T>(name: string, table: Record<string, T>, label: string) {
-    id(name);
+    check(isId(name), 'ID for ' + label);
     check(Object.hasOwn(table, name), 'missing ' + label + ' ' + name);
     return table[name];
 }
@@ -75,6 +77,21 @@ export function dictionary<T>(table: Record<string, T>, max: number, label: stri
 // A portable scene can carry several material map sets and imported meshes.
 // The structure, geometry, texture, animation and instance limits are separate.
 export const MAX_PROJECT_BYTES = 16_000_000;
+
+// Most of a large project is ASCII mesh and texture data. Each other UTF-16
+// unit adds at most two bytes. Encode only when that bound is inconclusive.
+export function fitsUtf8(text: string, limit: number) {
+    if (text.length > limit) return false;
+    if (text.length * 3 <= limit) return true;
+    const runs = /[\u0080-\uffff]+/g;
+    let spare = limit - text.length;
+    for (let i = 0; i < 1024 && spare >= 0; i++) {
+        const run = runs.exec(text);
+        if (!run) return true;
+        spare -= run[0].length * 2;
+    }
+    return new TextEncoder().encode(text).length <= limit;
+}
 
 export function finiteJson(value: unknown, limit = MAX_PROJECT_BYTES) {
     let count = 0;
@@ -92,5 +109,5 @@ export function finiteJson(value: unknown, limit = MAX_PROJECT_BYTES) {
         } else check(typeof input === 'boolean', 'JSON value');
     }
     inspect(value, 0);
-    check(new TextEncoder().encode(JSON.stringify(value)).length <= limit, 'byte budget');
+    check(fitsUtf8(JSON.stringify(value) ?? '', limit), 'byte budget');
 }

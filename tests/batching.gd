@@ -260,6 +260,13 @@ func _physics_process(_dt:float)->bool:
         for id in ["distant","fixed"]:
             stage.enter(id,false)
             expect(stage.batched_parts==4 and not stage.parts.has("a"),"safe draw "+id)
+        stage.enter("crowded",false)
+        expect(stage.batches==2 and stage.batched_parts==4 and stage.parts.has("center"),"crowded subgroups")
+        for draw in draws():
+            if not draw.has_meta("batch_ids"):continue
+            var keys:PackedStringArray=draw.get_meta("batch_ids")
+            expect(Array(keys) in [["left","west"],["right","east"]],"incompatible lamp lists")
+            masks(keys[1],[keys[1]])
         stage.enter("mixed_lights",false)
         var paired:=Geometry.compatibility_472()
         expect(stage.batched_parts==(4 if paired else 2) and stage.parts.has("a")!=paired,"independent light lists")
