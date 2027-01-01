@@ -89,6 +89,40 @@ function fixture() {
         long: { scene: 'arrival', sequence: Array.from({ length: 24 }, () => ({ steps: 600 })) },
         many: { scene: 'arrival', sequence: Array.from({ length: 512 }, () => ({ steps: 1 })) },
     };
+    p.meshes.wall = { kind: 'box', size: [4, 4, 0.2] };
+    const walker = { player: 'hero', mode: 'walk', speed: 2, floor: 0 };
+    p.scenes.walk = {
+        camera: {
+            position: [0, 1.4, 0],
+            target: [0, 1.4, -1],
+            follow: 'hero',
+            control: 'look',
+            near: 0.02,
+        },
+        game: walker,
+        nodes: { hero: { mesh: 'player' } },
+    };
+    p.scenes.boom = {
+        camera: {
+            position: [0, 1, 4],
+            target: [0, 1, 0],
+            follow: 'hero',
+            obstacleRadius: 0.2,
+        },
+        game: walker,
+        nodes: {
+            hero: { mesh: 'player' },
+            wall: { mesh: 'wall', body: { kind: 'static', shape: 'box' }, position: [0, 1, 2] },
+        },
+    };
+    p.scenes.gallery = { camera: p.scenes.main.camera, nodes: { globe: hero } };
+    p.takes.turnRight = {
+        scene: 'walk',
+        sequence: [
+            { steps: 60, lookX: 1 },
+            { steps: 30, forward: 1 },
+        ],
+    };
     return p;
 }
 
@@ -122,6 +156,12 @@ async function run(script, bootTake) {
         rmSync(dir, { recursive: true, force: true });
     }
 }
+
+test(
+    'games keep their shot, avoid walls and replay turns while models still orbit',
+    { skip: !process.env.GODOT },
+    () => run('view-input.gd')
+);
 
 test(
     'waiting between steps keeps the exact moving platform trajectory through a jump',

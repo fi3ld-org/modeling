@@ -14,11 +14,16 @@ import { compileSkinLinks, type SkinLinkCache } from './skin/compile.ts';
 import type { TransferSkinReport } from './skin/transfer.ts';
 import { validateShapeTopology, type ShapePairs } from './shapes.ts';
 import { MAX_FABRIC_VERTICES } from './fabric.ts';
+import { compileMixers } from './story/bindings.ts';
 import { attachTangents, type TangentCache } from './tangents.ts';
 
 export type Channel = Track & Pick<Clip, 'duration' | 'loop'>;
 export type BuiltPart = Part & { id: string; phaseIndex?: number };
-export type Stage = Omit<Scene, 'nodes' | 'clips'> & { nodes: BuiltPart[]; channels: Channel[] };
+export type Stage = Omit<Scene, 'nodes' | 'clips'> & {
+    nodes: BuiltPart[];
+    channels: Channel[];
+    mixers?: Record<string, Channel[][]>;
+};
 export type CompiledMesh = Mesh & {
     levels?: MeshLevel[];
     skippedLevels?: SkippedLevel[];
@@ -37,6 +42,7 @@ export type CompiledProject = {
     textures: Record<string, PixelMaps>;
     scenes: Record<string, Stage>;
     takes?: Project['takes'];
+    panoramas?: Project['panoramas'];
     entry: string;
 };
 
@@ -312,7 +318,11 @@ export class ProjectCompiler {
             }
             const value = cached ?? layout(p, s, meshes);
             layouts.set(name, { key, value });
-            const built = { ...settings, ...value };
+            const built = {
+                ...settings,
+                nodes: value.nodes,
+                ...compileMixers(s.story, p, value.channels),
+            };
             count += built.nodes.length;
             check(count <= 32768, 'expanded project');
             scenes[name] = built;
@@ -336,6 +346,7 @@ export class ProjectCompiler {
             scenes,
             entry: p.entry,
             ...(p.takes && { takes: p.takes }),
+            ...(p.panoramas && { panoramas: p.panoramas }),
         };
     }
 }

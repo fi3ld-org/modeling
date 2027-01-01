@@ -7,7 +7,7 @@ export type RasterMaps = {
     height?: Uint8Array;
 };
 
-/** Unpadded base64url chunks of either raw planes or fixed 4×4 blocks. */
+/** Unpadded base64 chunks of either raw planes or fixed 4×4 blocks. */
 export type Raster = {
     size: number;
     credit: string;

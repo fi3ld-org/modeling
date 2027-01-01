@@ -14,6 +14,7 @@ import type { Raster } from './pbr/raster/index.ts';
 import type { PhotoSource } from './pbr/photoSource.ts';
 import type { WrapOptions } from './pbr/wrap/index.ts';
 import type { Fabric } from './fabric.ts';
+import type { Film } from './film.ts';
 import type { Generator } from './generators.ts';
 import type { SculptLayerInput } from './geometry/types.ts';
 
@@ -33,6 +34,9 @@ export type Material = {
     emission?: string;
     energy?: number;
     opacity?: number;
+    /** Coverage mask, useful for printed cut-outs. */
+    alphaCutoff?: number;
+    castShadow?: boolean;
     /** Fraction of incident light transmitted by the dielectric part. Separate from coverage. */
     transmission?: number;
     /** Index of refraction for a transmitting material. Air is 1. */
@@ -45,7 +49,18 @@ export type Material = {
     heightScale?: number;
     coat?: number;
     coatRoughness?: number;
-    water?: { depth: string; foam: string; amplitude: number; frequency: number; speed: number };
+    water?: {
+        depth: string;
+        foam: string;
+        amplitude: number;
+        frequency: number;
+        speed: number;
+        /** Optional screen-space reflection strength and maximum world trace distance. */
+        reflection?: number;
+        reach?: number;
+        /** Blend the edges on a UV-mapped surface into a distant seascape. */
+        edgeFade?: number;
+    };
 };
 export type Pattern = {
     kind: 'grain' | 'ridges' | 'tiles' | 'marble' | 'clouds';
@@ -58,6 +73,7 @@ export type Texture = (
           size?: number;
       })
     | ({ kind: 'raster' } & Raster)
+    | ({ kind: 'print' } & import('./print.ts').PrintSource)
     | ({ kind: 'photo' } & PhotoSource)
     | { kind: 'wrap'; mesh: string; source: string; size: number; options?: WrapOptions }
 ) & { strokes?: Stroke[] };
@@ -126,11 +142,28 @@ export type Part = Transform & {
     joints?: string[];
     morph?: Morph;
     fabric?: Fabric;
-    light?: { color: string; energy: number; range: number };
+    shaft?: import('./shaft.ts').Shaft;
+    halo?: import('./shaft.ts').Halo;
+    /** A spotlight points down local -Z. spot is the cone half-angle in degrees. */
+    light?: {
+        color: string;
+        energy: number;
+        range: number;
+        spot?: number;
+        edge?: number;
+        shadows?: boolean;
+        bias?: number;
+        attenuation?: number;
+    };
     hidden?: boolean;
 };
 export type Model = { nodes: Record<string, Part>; clips?: string[]; generator?: Generator };
 export type Camera = {
+    /** Games follow the authored shot by default. Look rotates at the eye. */
+    control?: 'orbit' | 'directed' | 'look';
+    obstacleRadius?: number;
+    near?: number;
+    far?: number;
     position: Vec3;
     target: Vec3;
     fov?: number;
@@ -140,6 +173,11 @@ export type Camera = {
     orthographic?: number;
 };
 export type Environment = {
+    /** Shared equirectangular image, horizontal rotation in radians. */
+    panorama?: string;
+    skyRotation?: number;
+    skyEnergy?: number;
+    film?: Film;
     /** Window reflections in the sky, independent of the visible backdrop. */
     softboxes?: Array<{
         direction: Vec3;
@@ -168,6 +206,8 @@ export type Environment = {
     gravity?: number;
 };
 export type Cue = {
+    sound?: string;
+    stopSound?: string;
     at?: number;
     near?: string;
     radius?: number;
@@ -199,6 +239,8 @@ export type Game = {
     water?: string;
 };
 export type Scene = Omit<Model, 'generator'> & {
+    story?: import('./story/index.ts').Story;
+    sounds?: Record<string, import('./sound.ts').Sound>;
     camera: Camera;
     environment?: Environment;
     game?: Game;
@@ -212,6 +254,7 @@ export type Project = {
     levels?: Record<string, LevelRequest[]>;
     skins?: Record<string, SkinDefinition>;
     takes?: Record<string, Take>;
+    panoramas?: Record<string, import('./panorama.ts').Panorama>;
     materials: Record<string, Material>;
     textures: Record<string, Texture>;
     models: Record<string, Model>;

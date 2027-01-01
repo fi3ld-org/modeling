@@ -20,10 +20,13 @@ type AuthoredUse = {
         | 'material'
         | 'model'
         | 'clips'
+        | 'story.clips'
+        | 'story.materials'
         | 'from'
         | 'source';
     node?: string;
     index?: number;
+    look?: string;
 };
 
 type Via =
@@ -249,9 +252,66 @@ function analyze(p: Project, q: UsageQuery, offset: number, limit: number) {
     check(modelIds.length <= 128 && sceneIds.length <= 32, 'usage source budget');
     for (const name of modelIds.sort())
         models.set(name, definition('models', name, p.models[name]));
-    for (const name of sceneIds.sort())
-        scenes.set(name, definition('scenes', name, p.scenes[name]));
+    for (const name of sceneIds.sort()) {
+        const scene = p.scenes[name];
+        const plan = definition('scenes', name, scene);
+        scenes.set(name, plan);
+        if (!scene.story) continue;
+        if (q.collection === 'materials') {
+            for (const look of Object.keys(scene.story.lighting ?? {}).sort()) {
+                const palette = scene.story.lighting![look].materials;
+                if (palette && Object.hasOwn(palette, q.id))
+                    record({ collection: 'scenes', id: name, field: 'story.materials', look });
+            }
+        }
+        if (q.collection !== 'clips') continue;
+        for (const b of scene.story.bindings ?? []) {
+            if (!('clips' in b) || !b.clips.includes(q.id)) continue;
+            for (const [index, clip] of b.clips.entries())
+                if (clip === q.id)
+                    record({
+                        collection: 'scenes',
+                        id: name,
+                        field: 'story.clips',
+                        node: b.node,
+                        index,
+                    });
+            includeMixer(plan, models, p, b.node, clipNodes);
+        }
+    }
     return { authored, models, scenes };
+}
+
+/** A story mixer affects one named model instance. Copy only plans on that path
+ * before aggregation, leaving siblings on their shared default animation. */
+function includeMixer(
+    plan: Plan,
+    models: Map<string, Plan>,
+    p: Project,
+    path: string,
+    nodes: Set<string>
+) {
+    let source: Model | undefined;
+    for (const name of path.split('/')) {
+        const row = plan.rows.find((r) => r.node === name);
+        check(row?.part.model && !row.part.repeat, 'usage mixer path');
+        source = p.models[row.part.model];
+        const template = models.get(row.part.model);
+        check(template, 'usage mixer model');
+        row.child ??= { ...template, rows: template.rows.map((r) => ({ ...r })) };
+        plan = row.child;
+    }
+    check(source, 'usage mixer');
+    const hidden = visibility(source);
+    for (const node of nodes) {
+        const item = plan.rows.find((r) => r.node === node);
+        if (item) item.via = ['clip'];
+        else {
+            const part = reference(node, source.nodes, 'usage mixer target');
+            plan.rows.push({ node, part, via: ['clip'], hidden: hidden(node), block: 0 });
+        }
+    }
+    plan.rows.sort((a, b) => (a.node < b.node ? -1 : a.node > b.node ? 1 : 0));
 }
 
 /** Aggregate from the leaves. Repeated subtrees share counts and traversal plans, never
@@ -268,7 +328,7 @@ function summarize(plan: Plan, models: Map<string, Plan>, depth = 0) {
         const copies = part.repeat?.count ?? 1;
         row.block = Number(row.via.length > 0);
         if (part.model) {
-            const child = models.get(part.model);
+            const child = row.child ?? models.get(part.model);
             check(child, 'usage model');
             summarize(child, models, depth + 1);
             row.child = child;

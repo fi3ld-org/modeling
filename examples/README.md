@@ -14,6 +14,10 @@ const compiled = await compileProject(film);
 const orbitalScene = exportGlb(compiled, 'orbit');
 ```
 
+[Signal](story.ts) is a separate short playable example. See the
+[interactive guide](interactive.md) to start it, turn the dial and replay
+the solution in the same scene.
+
 | Lab                         | What to look for                                                                                                                                                            | Something to edit                                                                                                                                |
 | --------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
 | [Modeling](modeling.ts)     | A rangefinder slowly turns in a curved studio. The machined collar, iris, shutter and swept leather strap are separate parts.                                               | Inspect the circular cut through the jacket. Resize the bore and rebuild the solid.                                                              |

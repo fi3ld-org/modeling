@@ -5,6 +5,7 @@ import { decodeRaster } from './pbr/raster/index.ts';
 import { developPhoto } from './pbr/photoSource.ts';
 import type { WrapReport } from './pbr/wrap/index.ts';
 import { without } from './checks.ts';
+import { decodePrint } from './print.ts';
 
 export function randomSource(seed: number) {
     let n = seed >>> 0;
@@ -18,6 +19,7 @@ export function randomSource(seed: number) {
 export type PixelMaps = {
     size: number;
     data: Uint8Array;
+    alpha?: Uint8Array;
     orm?: Uint8Array;
     normal?: Uint8Array;
     height?: Uint8Array;
@@ -26,6 +28,10 @@ export type PixelMaps = {
 export function texturePixels(t: Exclude<Texture, { kind: 'wrap' }>): PixelMaps {
     const size = t.size ?? 128;
     const ink = t.strokes !== undefined ? prepareInk(t.strokes, size) : undefined;
+    if (t.kind === 'print') {
+        const { data, alpha } = decodePrint(without(t, 'kind', 'strokes'));
+        return { size, data: ink ? ink.paint(data) : data, ...(alpha && { alpha }) };
+    }
     if (t.kind === 'raster' || t.kind === 'photo') {
         const { base, orm, normal, height } =
             t.kind === 'photo'

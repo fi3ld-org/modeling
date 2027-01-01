@@ -1,6 +1,7 @@
 extends RefCounted
 
 const Geometry=preload("res://mesh.gd")
+const Film=preload("res://film.gd")
 const DEBUG = """
 shader_type spatial;
 render_mode unshaded, cull_disabled;
@@ -83,7 +84,9 @@ static func pick(stage,pixel:Array)->Dictionary:
 
 # All rays see one pose. Look up visibility, transforms and broad-phase
 # bounds once per instance, even in a dense instanced scene.
-static func picks(stage,pixels:Array)->Array:
+# When a page exposes a set of touch surfaces, these are the only meshes
+# considered. In particular, picking a dial through a glass cover is possible.
+static func picks(stage,pixels:Array,surfaces:Dictionary={})->Array:
     var camera:Camera3D=stage.camera
     var size:=camera.get_viewport().get_visible_rect().size
     var origins:=PackedVector3Array()
@@ -96,7 +99,7 @@ static func picks(stage,pixels:Array)->Array:
         directions.append(camera.project_ray_normal(screen))
         nearest.append(INF)
         hits.append({})
-    for key in stage.spec:
+    for key in stage.spec if surfaces.is_empty() else surfaces:
         var part:Dictionary=stage.spec[key]
         if not part.has("mesh") or not part_visible(stage,key):continue
         var transform:Transform3D=stage.transform_for(key)
@@ -162,6 +165,7 @@ static func snapshot(stage, requested:Array)->Dictionary:
             "p95Ms":ms[floori(ms.size()*0.95)] if ms.size() else 0}}
     var take:Dictionary=stage.take_info()
     if not take.is_empty():data.take=take
+    if stage.story:data.story=stage.story.snapshot()
     if stage.game:
         data.player={"id":stage.game.config.player,"position":array(stage.game.subject.global_position),
             "travel":stage.game.travel,"stride":stage.game.stride,"airborne":stage.game.airborne,
@@ -214,7 +218,9 @@ static func batch_mask(ids:PackedStringArray,selection:Dictionary,mats:Array)->S
 static func begin_pass(stage,kind:String,span:float,focus:String)->Dictionary:
     var mode:=["beauty","depth","normals","mask","clay"].find(kind)
     if mode<1:return {}
-    var saved:={"camera":stage.camera,"environment":stage.camera.environment,"overrides":[]}
+    Film.enabled(stage.camera,false)
+    stage.shafts.enabled(false)
+    var saved:={"camera":stage.camera,"environment":stage.camera.environment,"shafts":stage.shafts,"overrides":[]}
     var blank:=Environment.new()
     blank.background_mode=Environment.BG_COLOR
     blank.background_color=Color.BLACK
@@ -251,7 +257,10 @@ static func begin_pass(stage,kind:String,span:float,focus:String)->Dictionary:
     return saved
 
 static func end_pass(saved:Dictionary)->void:
-    if saved.is_empty():return
+    if saved.has("overlay") and is_instance_valid(saved.overlay):saved.overlay.visible=true
+    if not saved.has("camera"):return
+    Film.enabled(saved.camera,true)
+    saved.shafts.enabled(true)
     saved.camera.environment=saved.environment
     for pair in saved.overrides:
         if is_instance_valid(pair[0]):pair[0].material_override=pair[1]

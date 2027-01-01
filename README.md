@@ -36,12 +36,12 @@ node scripts/scene.mjs game --play
 node scripts/scene.mjs simulation --play
 ```
 
-Drag to orbit, scroll to zoom, right-click to restore the authored camera and
-press R to restart. In the courier example, follow the path with W or the up
+In an orbit view, drag to orbit, scroll to zoom and right-click to restore
+the authored camera. Press R to restart. A game can direct its own camera. In the courier example, follow the path with W or the up
 arrow. A and D steer. Space jumps and E activates actions where defined. Set
 `GODOT` before running `pnpm test` to include the headless physics test.
 
-[Explore the labs](examples/README.md) · [Geometry recipes](src/geometry/README.md)
+[Make a playable story](examples/interactive.md) · [Explore the labs](examples/README.md) · [Geometry recipes](src/geometry/README.md)
 · [GLB export and its limits](src/gltf/README.md) · [Document types](src/types.ts)
 
 ## Author a file
@@ -788,9 +788,13 @@ Compatibility path can also group instances with different positive stretches
 and rotations under a stable anchor. It uses the composite inverse transpose
 for correct normals. Other renderers and unverified versions keep shared
 stretch, a stretched copy or individual draws where needed. The original mesh remains available for precise picks.
-Scenes exceeding the renderer's per-object light limit keep independently
-lit objects separate. Compare the actual frame and the reported viewport
-draws, including shadow draws, when evaluating a scene.
+When a scene exceeds the per-object light limit, a lit group can still
+batch if the whole swept group stays within the limit. The check includes
+hidden lights, turns and the range of positions reachable from story choices.
+A light on an unknown path counts everywhere. In Godot 4.7.2 Compatibility,
+spotlights that fit their own list leave all point-light slots available.
+Compare the actual frame and viewport draws (including shadows) when
+evaluating a scene. Fewer draws can also mean more visible triangles.
 
 ## Render a film or a still
 
@@ -877,6 +881,9 @@ The compiler, examples and player scripts are [MIT licensed](LICENSE).
 [Earcut](https://github.com/mapbox/earcut) triangulates outlines under ISC.
 [Manifold](https://github.com/elalish/manifold) supplies solid operations under
 Apache-2.0. [meshoptimizer](https://github.com/zeux/meshoptimizer) supplies
-tangent generation and optional mesh simplification under MIT. [Godot](https://github.com/godotengine/godot) is a separate MIT-licensed
+tangent generation, mesh decoding and optional mesh simplification under MIT. [Godot](https://github.com/godotengine/godot) is a separate MIT-licensed
 runtime. This repository does not bundle engine binaries. Preserve applicable
-third-party notices when distributing a player.
+third-party notices when distributing a player. The player includes
+Cormorant Garamond SemiBold by the Cormorant Project Authors, distributed
+under the [SIL Open Font License](godot/Cormorant-OFL.md). Keep this
+license with the font.

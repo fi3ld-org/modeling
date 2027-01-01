@@ -1,92 +1,29 @@
 extends RefCounted
 
-# A trusted material library. Documents can choose parameters, never upload shader source.
-const WATER = """
-shader_type spatial;
-render_mode cull_disabled, unshaded;
-uniform vec3 shallow : source_color;
-uniform vec3 deep : source_color;
-uniform vec3 foam : source_color;
-uniform float height;
-uniform float frequency;
-uniform float rate;
-uniform float clock;
-uniform vec3 sunlight;
-uniform vec4 vessel;
-uniform float thrust;
-uniform vec3 sky : source_color;
-varying vec3 world;
-varying float swell;
-varying vec3 wave_normal;
-float waves(vec2 uv, float t) {
-    return 0.53*sin(dot(uv,vec2(0.8,0.4))+t)
-      +0.26*sin(dot(uv,vec2(-0.2,1.3))-1.29*t)
-      +0.15*sin(dot(uv,vec2(1.63,-1.7))+1.9*t)
-      +0.06*cos(dot(uv,vec2(3.1,1.86))+1.78*t);
-}
-void vertex() {
-    world=(MODEL_MATRIX*vec4(VERTEX,1.0)).xyz;
-    vec2 p=world.xz*frequency;
-    float t=clock*rate;
-    swell=waves(p,t);
-    VERTEX.y+=swell*height;
-    world.y+=swell*height;
-    vec2 slope=vec2(waves(p+vec2(.03,0.),t),waves(p+vec2(0.,.03),t))-vec2(swell);
-    wave_normal=normalize(vec3(-slope.x*height*frequency,.03,-slope.y*height*frequency));
-}
-void fragment() {
-    vec2 p=world.xz*frequency;
-    float t=clock*rate;
-    float fine=waves(p*3.1,t*1.6)+0.4*waves(p*8.0,t*2.7);
-    vec3 n=normalize(wave_normal+vec3(fine*.08,0.,.04*sin(p.x*7.+t)+.03*fine));
-    vec3 eye=normalize(CAMERA_POSITION_WORLD-world);
-    float rim=pow(1.-clamp(dot(n,eye),0.,1.),3.);
-    vec3 reflection=reflect(-eye,n);
-    float glint=pow(max(0.,dot(reflection,normalize(sunlight))),65.);
-    float crest=smoothstep(.72,.86,swell+.18*fine);
-    vec3 water=mix(deep,shallow,clamp(.45+.44*swell+.11*fine,0.,1.));
-    water=mix(water,sky,.68*rim);
-    if (thrust>.001) {
-        vec2 drift=world.xz-vessel.xy;
-        float aft=dot(drift,vessel.zw);
-        float beam=abs(dot(drift,vec2(-vessel.w,vessel.z)));
-        float tail=smoothstep(-1.1,.7,aft)*(1.-smoothstep(1.,10.,aft));
-        float distance_to_wake=abs(beam-(.52+.32*aft+.09*fine));
-        float trails=1.-smoothstep(.0,.48,distance_to_wake);
-        float spray=smoothstep(.03,.6,.35+fine*.45+.22*sin(aft*9.-clock*4.));
-        crest=clamp(crest+tail*trails*thrust*spray*1.6,0.,1.);
-    }
-    ALBEDO=mix(water,foam,.8*crest)+foam*glint*1.7;
-}
-"""
+const SUN_SCALE:=0.27
+const FILL_SCALE:=0.57
+
+const Water=preload("res://water.gd")
 
 static func texture_map(data:Dictionary,key:String)->ImageTexture:
     var pixels := Marshalls.base64_to_raw(data[key])
     var format:=Image.FORMAT_R8 if key=="height" else Image.FORMAT_RGB8
+    if key=="data" and data.get("rgba",false):format=Image.FORMAT_RGBA8
     var image := Image.create_from_data(int(data.size),int(data.size),false,format,pixels)
     image.generate_mipmaps(key=="normal")
     return ImageTexture.create_from_image(image)
 
 static func make_texture(data:Dictionary)->ImageTexture:
     var base:=texture_map(data,"data")
+    if data.get("rgba",false):base.set_meta("alpha",true)
     for key in ["normal","orm","height"]:
         if data.has(key):base.set_meta(key,texture_map(data,key))
     return base
 
 static func build(m:Dictionary,maps:Dictionary) -> Material:
-    if m.has("water"):
-        var water := ShaderMaterial.new()
-        water.shader=Shader.new()
-        water.shader.code=WATER
-        water.set_meta("displaces_vertices",true)
-        water.set_shader_parameter("shallow",Color(m.color))
-        water.set_shader_parameter("deep",Color(m.water.depth))
-        water.set_shader_parameter("foam",Color(m.water.foam))
-        water.set_shader_parameter("height",float(m.water.amplitude))
-        water.set_shader_parameter("frequency",float(m.water.frequency))
-        water.set_shader_parameter("rate",float(m.water.speed))
-        return water
+    if m.has("water"):return Water.build(m)
     var mat:=StandardMaterial3D.new()
+    if not m.get("castShadow",true):mat.set_meta("no_shadow",true)
     mat.albedo_color=Color(m.color,float(m.get("opacity",1)))
     var mapped:=false
     if m.has("texture"):
@@ -135,7 +72,10 @@ static func build(m:Dictionary,maps:Dictionary) -> Material:
         mat.emission_energy_multiplier=m.get("energy",1.0)
     if m.get("doubleSided",false): mat.cull_mode=BaseMaterial3D.CULL_DISABLED
     if m.get("unlit",false): mat.shading_mode=BaseMaterial3D.SHADING_MODE_UNSHADED
-    if mat.albedo_color.a<1 or mat.refraction_enabled:
+    if m.has("alphaCutoff"):
+        mat.transparency=BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
+        mat.alpha_scissor_threshold=float(m.alphaCutoff)
+    elif mat.albedo_color.a<1 or mat.refraction_enabled or (mat.albedo_texture and mat.albedo_texture.has_meta("alpha")):
         mat.transparency=BaseMaterial3D.TRANSPARENCY_ALPHA
     return mat
 
@@ -207,13 +147,19 @@ static func studio(e:Dictionary,sky:ProceduralSkyMaterial) -> ShaderMaterial:
     mat.set_shader_parameter("energy",energy)
     return mat
 
-static func light_scene(root:Node3D,e:Dictionary,water:Array) -> void:
+static func make_panorama(data:Dictionary)->ImageTexture:
+    var pixels:=Marshalls.base64_to_raw(data.data)
+    var width:=int(data.width)
+    var image:=Image.create_from_data(width,width>>1,false,Image.FORMAT_RGBE9995,pixels)
+    return ImageTexture.create_from_image(image)
+
+static func light_scene(root:Node3D,e:Dictionary,water:Array,panoramas:Dictionary={}) -> void:
     var sun:=DirectionalLight3D.new()
     root.add_child(sun)
     var direction:Array=e.get("direction",[-0.5,-0.75,-0.48])
     var axis:=Vector3(direction[0],direction[1],direction[2]).normalized()
     sun.look_at_from_position(Vector3.ZERO,axis, Vector3.RIGHT if absf(axis.y)>0.99 else Vector3.UP)
-    sun.light_energy=0.27*float(e.get("energy",1.5))
+    sun.light_energy=SUN_SCALE*float(e.get("energy",1.5))
     sun.light_color=Color(e.get("sun","#ffe7c0"))
     sun.shadow_enabled=e.get("shadows",true)
     sun.directional_shadow_max_distance=e.get("shadowDistance",110)
@@ -232,12 +178,19 @@ static func light_scene(root:Node3D,e:Dictionary,water:Array) -> void:
     sky.sun_curve=0.12
     env.background_mode=Environment.BG_SKY
     env.sky=Sky.new()
-    env.sky.radiance_size=Sky.RADIANCE_SIZE_128 if e.has("softboxes") else Sky.RADIANCE_SIZE_64
-    env.sky.sky_material=studio(e,sky) if e.has("softboxes") else sky
-    env.ambient_light_source=Environment.AMBIENT_SOURCE_SKY if e.get("skyFill",0.0)>0.0 else Environment.AMBIENT_SOURCE_COLOR
-    env.ambient_light_sky_contribution=e.get("skyFill",0.0)
+    env.sky.radiance_size=Sky.RADIANCE_SIZE_128 if e.has("softboxes") or e.has("panorama") else Sky.RADIANCE_SIZE_64
+    if e.has("panorama"):
+        var pano:=PanoramaSkyMaterial.new()
+        pano.panorama=panoramas[e.panorama]
+        pano.energy_multiplier=e.get("skyEnergy",1.0)
+        env.sky_rotation=Vector3(0,e.get("skyRotation",0),0)
+        env.sky.sky_material=pano
+    else:env.sky.sky_material=studio(e,sky) if e.has("softboxes") else sky
+    var sky_fill:=float(e.get("skyFill",1.0 if e.has("panorama") else 0.0))
+    env.ambient_light_source=Environment.AMBIENT_SOURCE_SKY if sky_fill>0.0 else Environment.AMBIENT_SOURCE_COLOR
+    env.ambient_light_sky_contribution=sky_fill
     env.ambient_light_color=Color(e.get("ambient","#dbeafe"))
-    env.ambient_light_energy=0.57*float(e.get("fill",0.57))
+    env.ambient_light_energy=FILL_SCALE*float(e.get("fill",0.57))
     env.fog_enabled=e.get("fog",0.0)>0.0
     env.fog_density=e.get("fog",0.0)
     env.fog_light_color=horizon

@@ -3,6 +3,7 @@ import { copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from '
 import { endianness, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { packProject, validateTakes } from '../src/index.ts';
+import { without } from '../src/checks.ts';
 import { stagePlayer } from './player.mjs';
 import { staticPose } from './staticPose.mjs';
 
@@ -46,7 +47,7 @@ function request(project, options) {
 // The renderer reads the full meshes and maps directly from the compiled
 // project. The headless player needs every transform, but geometry only for
 // collisions and deformations. Water parameters also drive the sail controller.
-function poseProject(project, config) {
+export function poseProject(project, config) {
     const take = config.take === undefined ? undefined : project.takes[config.take];
     const entry = take?.scene ?? config.scene;
     const pending = new Set([entry]);
@@ -70,6 +71,15 @@ function poseProject(project, config) {
             return n;
         });
         scenes[id] = { ...scene, nodes };
+        // A pose needs gravity, never the light probe. Remove only its
+        // references on a private copy, including scenes reached by cues.
+        if (scene.environment?.panorama !== undefined)
+            scenes[id].environment = without(
+                scene.environment,
+                'panorama',
+                'skyEnergy',
+                'skyRotation'
+            );
     }
     return packProject({
         entry,

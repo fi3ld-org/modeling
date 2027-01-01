@@ -72,7 +72,11 @@ export function dictionary<T>(table: Record<string, T>, max: number, label: stri
     for (const name of keys) id(name);
     return keys;
 }
-export function finiteJson(value: unknown, limit = 2_000_000) {
+// A portable scene can carry several material map sets and imported meshes.
+// The structure, geometry, texture, animation and instance limits are separate.
+export const MAX_PROJECT_BYTES = 16_000_000;
+
+export function finiteJson(value: unknown, limit = MAX_PROJECT_BYTES) {
     let count = 0;
     function inspect(input: unknown, depth: number) {
         check(depth <= 24 && ++count < 350000, 'structure budget');

@@ -66,7 +66,11 @@ export function surfaceAtHit(project: CompiledProject, hit: SurfaceHit) {
             : reference(hit.material, project.materials, 'hit material');
     if (!material?.texture || material.water) return base;
     const texture = material.texture;
-    const { size, data, normal, orm, height } = reference(texture, project.textures, 'hit texture');
+    const { size, data, normal, orm, height, alpha } = reference(
+        texture,
+        project.textures,
+        'hit texture'
+    );
     const scale = material.uvScale ?? 1;
     const textureUV: Point2 = [wrap(uv[0] * scale), wrap(uv[1] * scale)];
     const [x, y] = textureUV.map((v) => Math.min(size - 1, Math.floor(v * size)));
@@ -78,7 +82,7 @@ export function surfaceAtHit(project: CompiledProject, hit: SurfaceHit) {
         texture,
         textureUV,
         ...(scale !== 1 && { uvScale: scale }),
-        texel: { x, y, size, color },
+        texel: { x, y, size, color, ...(alpha && { alpha: alpha[y * size + x] / 255 }) },
         ...(orm && {
             physical: {
                 occlusion: orm[i] / 255,

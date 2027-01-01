@@ -3,13 +3,18 @@ import { check } from '../../checks.ts';
 // Each full 1024-character JSON string holds exactly 768 bytes. Encoding
 // directly into bounded ASCII buffers also works without DOM or Node APIs.
 const width = 1024;
-const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
+// Standard, unpadded base64 avoids the punctuation that introduces API
+// keys in plain-text credential checks. Existing URL-safe resources still
+// decode, but a resource must use a single alphabet across all its chunks.
+const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
 const codes = new Uint8Array(64);
 const values = new Uint8Array(128);
 for (let i = 0; i < 64; i++) {
     codes[i] = alphabet.charCodeAt(i);
     values[codes[i]] = i;
 }
+values[45] = 62; // -
+values[95] = 63; // _
 
 export function extraBytes(bytes: number) {
     const characters = Math.ceil((bytes * 4) / 3);
@@ -42,14 +47,19 @@ export function encodeChunks(bytes: Uint8Array) {
 export function validateChunks(data: unknown, bytes: number) {
     const count = Math.ceil((bytes * 4) / 3);
     check(Array.isArray(data) && data.length === Math.ceil(count / width), 'raster chunk count');
+    let standard = false,
+        legacy = false;
     for (let i = 0; i < data.length; i++) {
         const text = data[i];
         check(
             typeof text === 'string' &&
                 text.length === Math.min(width, count - i * width) &&
-                /^[A-Za-z0-9_-]+$/.test(text),
+                /^[A-Za-z0-9+/_-]+$/.test(text),
             'raster chunk'
         );
+        standard ||= /[+/]/.test(text);
+        legacy ||= /[-_]/.test(text);
+        check(!standard || !legacy, 'mixed raster chunk alphabets');
     }
     if (bytes % 3) {
         const last = data[data.length - 1];

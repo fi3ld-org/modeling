@@ -16,6 +16,7 @@ import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { packProject } from '../src/pack.ts';
+import { MAX_PROJECT_BYTES } from '../src/checks.ts';
 import { stagePlayer } from './player.mjs';
 import { moviePlan } from './moviePlan.mjs';
 
@@ -234,7 +235,7 @@ async function main() {
     const { example, labs } = await import('../examples/index.ts');
     const { ProjectCompiler } = await import('../src/compile.ts');
     const project = await new ProjectCompiler().compile(
-        labs.includes(input) ? example(input) : text(input, 2_000_000)
+        labs.includes(input) ? example(input) : text(input, MAX_PROJECT_BYTES)
     );
     const { frames, ...report } = renderMovie(project, out, options);
     console.log(JSON.stringify({ ...report, frames: frames.length }));

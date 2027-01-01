@@ -56,6 +56,7 @@ function boundaryLimit(recipe: Geometry, size: MeshEstimate) {
                 Number(profile[profile.length - 1][radius] !== 0);
             return (recipe.segments ?? 32) * ends;
         }
+        case 'buffer':
         case 'mesh':
             return Math.min(size.vertices, 3 * size.triangles);
         default:

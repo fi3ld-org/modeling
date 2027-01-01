@@ -1,5 +1,24 @@
 import { check, id, only, record, reference } from './checks.ts';
-import type { Model, Project } from './types.ts';
+import type { Model, Part, Project, Scene } from './types.ts';
+
+/** Paths descend through authored model instances, not transform parents.
+ * A repeated part has no single object to animate, illuminate or pick. */
+export function resolvePart(scene: Scene, project: Project, path: string) {
+    check(typeof path === 'string' && path.length <= 13 * 64 - 1, 'instance path');
+    const parts = path.split('/');
+    check(parts.length <= 13, 'instance depth');
+    let model: Model = scene;
+    let part: Part;
+    for (const [index, name] of parts.entries()) {
+        part = reference(name, model.nodes, 'instance node');
+        check(!part.repeat, 'expected a single instance');
+        if (index < parts.length - 1) {
+            check(part.model, 'instance path');
+            model = reference(part.model, project.models, 'instance model');
+        }
+    }
+    return { part: part!, model, name: parts[parts.length - 1] };
+}
 
 export type LocalModelEdit = {
     op: 'localModel';

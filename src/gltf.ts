@@ -18,7 +18,7 @@ function linear(hex: string) {
     });
 }
 
-type Maps = { base?: number; orm?: number; normal?: number };
+type Maps = { base?: number; orm?: number; normal?: number; alpha?: boolean };
 function materialData(m: Material, texture: Maps) {
     const { opacity = 1, energy = 1, uvScale = 1 } = m;
     const info = (index?: number) =>
@@ -55,7 +55,13 @@ function materialData(m: Material, texture: Maps) {
             texture.normal === undefined
                 ? undefined
                 : { ...info(texture.normal), scale: m.normalScale ?? 1 },
-        alphaMode: opacity < 1 ? 'BLEND' : undefined,
+        alphaMode:
+            m.alphaCutoff !== undefined
+                ? 'MASK'
+                : opacity < 1 || texture.alpha
+                  ? 'BLEND'
+                  : undefined,
+        alphaCutoff: m.alphaCutoff,
         doubleSided: m.water ? true : m.doubleSided,
         emissiveFactor:
             !m.unlit && m.emission
@@ -140,13 +146,14 @@ export function exportGlb(
             texture = textureIds.get(m.texture);
             if (texture === undefined) {
                 const pixels = project.textures[m.texture];
-                const save = (data: Uint8Array, name: string) => {
-                    const bufferView = bin.add(png({ size: pixels.size, data }));
+                const save = (data: Uint8Array, name: string, alpha?: Uint8Array) => {
+                    const bufferView = bin.add(png({ size: pixels.size, data, alpha }));
                     const source = images.push({ name, bufferView, mimeType: 'image/png' }) - 1;
                     return textures.push({ source }) - 1;
                 };
                 texture = {
-                    base: save(pixels.data, m.texture),
+                    base: save(pixels.data, m.texture, pixels.alpha),
+                    alpha: !!pixels.alpha,
                     ...(pixels.orm && { orm: save(pixels.orm, m.texture + ' ORM') }),
                     ...(pixels.normal && { normal: save(pixels.normal, m.texture + ' Normal') }),
                 };
@@ -237,9 +244,15 @@ export function exportGlb(
         if (part.joints) pending.push(part);
         else if (part.mesh) draw(part, index);
         if (part.light) {
-            const { color, range, energy } = part.light;
+            const { color, range, energy, spot } = part.light;
             const light =
-                lights.push({ type: 'point', color: linear(color), range, intensity: energy }) - 1;
+                lights.push({
+                    type: spot === undefined ? 'point' : 'spot',
+                    color: linear(color),
+                    range,
+                    intensity: energy,
+                    ...(spot !== undefined && { spot: { outerConeAngle: (spot * Math.PI) / 180 } }),
+                }) - 1;
             node.extensions = { KHR_lights_punctual: { light } };
         }
         ids.set(part.id, index);
@@ -264,11 +277,20 @@ export function exportGlb(
     const projection = half
         ? {
               type: 'orthographic',
-              orthographic: { xmag: half, ymag: half, znear: 0.07, zfar: 4500 },
+              orthographic: {
+                  xmag: half,
+                  ymag: half,
+                  znear: camera.near ?? 0.07,
+                  zfar: camera.far ?? 4500,
+              },
           }
         : {
               type: 'perspective',
-              perspective: { yfov: ((camera.fov ?? 55) * Math.PI) / 180, znear: 0.07, zfar: 4500 },
+              perspective: {
+                  yfov: ((camera.fov ?? 55) * Math.PI) / 180,
+                  znear: camera.near ?? 0.07,
+                  zfar: camera.far ?? 4500,
+              },
           };
     const timeline =
         motionDuration === undefined

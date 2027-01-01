@@ -16,6 +16,11 @@ import { estimateMesh, type Geometry } from './geometry/index.ts';
 import { INK_BUDGET, validateInk, checkTextureSize } from './ink.ts';
 import { validateLevels } from './levels.ts';
 import { validateRig } from './rig.ts';
+import { validatePanorama } from './panorama.ts';
+import { validatePrint } from './print.ts';
+import { validateHalo, validateShaft } from './shaft.ts';
+import { validateSounds } from './sound.ts';
+import { validateStory } from './story/index.ts';
 import { validateMorph, validateWeightTrack } from './shapes.ts';
 import { skinBoneCount } from './skin.ts';
 import { MAX_LINKS, validateSkinDefinition } from './skin/linked.ts';
@@ -25,6 +30,7 @@ import { validateRaster } from './pbr/raster/index.ts';
 import { validatePhoto } from './pbr/photoSource.ts';
 import { validateWrapOptions } from './pbr/wrap/index.ts';
 import { validateFabric } from './fabric.ts';
+import { validateFilm } from './film.ts';
 import { expandGenerators, type GeneratorPass } from './generators.ts';
 import type {
     Body,
@@ -55,7 +61,7 @@ function options(
 function material(m: Material, p: Project) {
     only(
         m,
-        'color metallic roughness emission energy opacity transmission ior unlit doubleSided texture uvScale water normalScale heightScale coat coatRoughness',
+        'color metallic roughness emission energy opacity transmission ior unlit doubleSided texture uvScale water normalScale heightScale coat coatRoughness castShadow alphaCutoff',
         'material'
     );
     color(m.color);
@@ -65,6 +71,8 @@ function material(m: Material, p: Project) {
         emission: 'color',
         energy: [0, 16],
         opacity: [0, 1],
+        castShadow: 'boolean',
+        alphaCutoff: [0, 1],
         transmission: [0, 1],
         ior: [1, 3],
         unlit: 'boolean',
@@ -76,6 +84,9 @@ function material(m: Material, p: Project) {
         coatRoughness: [0, 1],
     });
     const map = m.texture === undefined ? undefined : reference(m.texture, p.textures, 'texture');
+    if (m.alphaCutoff !== undefined)
+        check(!m.transmission && !m.water, 'coverage requires an opaque or masked surface');
+    if (m.castShadow === true) check(!m.water, 'water does not cast shadows');
     const donor = map?.kind === 'wrap' ? p.textures[map.source] : map;
     const physical =
         donor?.kind === 'finish' || donor?.kind === 'raster' || donor?.kind === 'photo';
@@ -91,20 +102,27 @@ function material(m: Material, p: Project) {
         check(!m.unlit && !m.water, 'physical materials require a lit solid surface');
     if (m.water !== undefined) {
         const w = m.water;
-        only(w, 'depth foam amplitude frequency speed', 'water');
+        only(w, 'depth foam amplitude frequency speed reflection reach edgeFade', 'water');
         color(w.depth);
         color(w.foam);
         numbers(w.amplitude, 0, 20, 'wave height');
         numbers(w.frequency, 0.001, 50, 'wave frequency');
         numbers(w.speed, -25, 25, 'wave speed');
+        if (w.reflection !== undefined) numbers(w.reflection, 0, 1, 'water reflection');
+        if (w.reach !== undefined) {
+            check(w.reflection, 'reach requires water reflection');
+            numbers(w.reach, 0.1, 2000, 'reflection reach');
+        }
+        if (w.edgeFade !== undefined) numbers(w.edgeFade, 0, 0.5, 'water edge fade');
     }
 }
 function environment(e: Environment) {
     only(
         e,
-        'sky horizon ground ambient fill sun energy direction shadows fog gravity softboxes skyFill exposure tone shadowDistance shadowBias shadowNormalBias shadowOpacity',
+        'sky horizon ground ambient fill sun energy direction shadows fog gravity softboxes skyFill exposure tone shadowDistance shadowBias shadowNormalBias shadowOpacity film panorama skyRotation skyEnergy',
         'environment'
     );
+    if (e.film !== undefined) validateFilm(e.film);
     options(e, {
         sky: 'color',
         horizon: 'color',
@@ -115,6 +133,8 @@ function environment(e: Environment) {
         energy: [0, 16],
         shadows: 'boolean',
         skyFill: [0, 1],
+        skyEnergy: [0, 32],
+        skyRotation: [-1000, 1000],
         exposure: [0.02, 16],
         shadowDistance: [0.1, 10000],
         shadowBias: [0, 1],
@@ -146,7 +166,24 @@ function environment(e: Environment) {
     }
 }
 function camera(c: Camera, scene: Scene) {
-    only(c, 'position target fov follow chase smoothing orthographic', 'camera');
+    only(
+        c,
+        'position target fov follow chase smoothing orthographic control obstacleRadius near far',
+        'camera'
+    );
+    if (c.control !== undefined)
+        check(['orbit', 'directed', 'look'].includes(c.control), 'camera control');
+    if (c.obstacleRadius !== undefined)
+        check(
+            c.follow !== undefined && c.control !== 'look' && c.control !== 'orbit',
+            'camera obstacles require a directed follow shot'
+        );
+    if (c.control === 'look') {
+        check(
+            c.orthographic === undefined && !c.chase,
+            'look camera requires fixed perspective axes'
+        );
+    }
     vector(c.position);
     vector(c.target);
     check(
@@ -160,6 +197,9 @@ function camera(c: Camera, scene: Scene) {
         chase: 'boolean',
         smoothing: [0, 200],
         orthographic: [0.01, 10000],
+        obstacleRadius: [0.01, 10],
+        near: [0.005, 1],
+        far: [2, 20000],
     });
 }
 function body(b: Body) {
@@ -192,12 +232,26 @@ function repeat(r: Repeat) {
 function part(n: Part, p: Project) {
     only(
         n,
-        'position rotation scale parent mesh material model repeat body motion light hidden aim ik joints morph fabric',
+        'position rotation scale parent mesh material model repeat body motion light shaft halo hidden aim ik joints morph fabric',
         'part'
     );
     transform(n);
     options(n, { hidden: 'boolean' });
     if (n.mesh !== undefined) reference(n.mesh, p.meshes, 'mesh');
+    if (n.halo !== undefined) {
+        validateHalo(n.halo);
+        check(
+            !n.mesh && !n.material && !n.body && !n.model && !n.repeat,
+            'use a separate halo node'
+        );
+    }
+    if (n.shaft !== undefined) {
+        validateShaft(n.shaft);
+        check(
+            !n.mesh && !n.material && !n.body && !n.light && !n.model && !n.repeat,
+            'use a separate shaft node'
+        );
+    }
     if (n.material !== undefined) {
         const mat = reference(n.material, p.materials, 'material');
         const map = mat.texture === undefined ? undefined : p.textures[mat.texture];
@@ -226,10 +280,22 @@ function part(n: Part, p: Project) {
     }
     if (n.repeat !== undefined) repeat(n.repeat);
     if (n.light !== undefined) {
-        only(n.light, 'color energy range', 'light');
+        only(n.light, 'color energy range spot edge shadows bias attenuation', 'light');
         color(n.light.color);
         numbers(n.light.energy, 0, 32, 'light energy');
         numbers(n.light.range, 0.01, 1000, 'light range');
+        options(n.light, {
+            spot: [1, 89],
+            edge: [0.01, 16],
+            shadows: 'boolean',
+            bias: [0, 5],
+            attenuation: [0, 16],
+        });
+        check(
+            n.light.edge === undefined || n.light.spot !== undefined,
+            'edge requires a spot cone'
+        );
+        check(n.light.bias === undefined || n.light.shadows, 'bias requires shadows');
     }
     if (n.motion !== undefined) {
         check(Array.isArray(n.motion) && n.motion.length <= 8, 'motion tracks');
@@ -347,18 +413,41 @@ function model(m: Model, p: Project, scene: boolean) {
     }
 }
 function sceneData(s: Scene, p: Project) {
-    only(s, 'nodes clips camera environment game cues', 'scene');
+    only(s, 'nodes clips camera environment game cues sounds story', 'scene');
+    if (s.sounds !== undefined) validateSounds(s.sounds);
     model(s, p, true);
     camera(s.camera, s);
-    if (s.environment !== undefined) environment(s.environment);
+    if (s.environment !== undefined) {
+        const e = s.environment;
+        environment(e);
+        if (e.panorama !== undefined) {
+            reference(e.panorama, p.panoramas ?? {}, 'environment panorama');
+            check(!e.softboxes, 'choose either a panorama or softboxes');
+        } else
+            check(
+                e.skyRotation === undefined && e.skyEnergy === undefined,
+                'sky rotation or energy needs a panorama'
+            );
+    }
     if (s.game !== undefined) game(s.game, s, p);
+    if (s.story !== undefined) validateStory(s.story, s, p);
     const cues = s.cues ?? {};
     for (const name of dictionary(cues, 256, 'cues')) {
         const cue = cues[name];
         only(
             cue,
-            'at near radius key after delay show hide activate next finish toggle repeat visible until',
+            'at near radius key after delay show hide activate next finish toggle repeat visible until sound stopSound',
             'cue'
+        );
+        if (cue.sound !== undefined) reference(cue.sound, s.sounds ?? {}, 'cue sound');
+        if (cue.stopSound !== undefined) reference(cue.stopSound, s.sounds ?? {}, 'cue stopSound');
+        for (const key of [cue.sound, cue.stopSound]) {
+            if (key !== undefined)
+                check(!Object.hasOwn(s.story?.loops ?? {}, key), 'sound driven by a story loop');
+        }
+        check(
+            !cue.sound || (!cue.next && cue.sound !== cue.stopSound),
+            'play a sound in the active scene'
         );
         check(
             cue.at !== undefined ||
@@ -449,7 +538,7 @@ export function checkedCompilation(input: unknown, pass?: GeneratorPass): Projec
     finiteJson(input);
     only(
         input,
-        'format version entry meshes materials textures models clips scenes levels skins takes',
+        'format version entry meshes materials textures models clips scenes levels skins takes panoramas',
         'document'
     );
     const source = input as Project;
@@ -530,12 +619,15 @@ export function checkedCompilation(input: unknown, pass?: GeneratorPass): Projec
         }
     }
     let texels = 0,
+        printPixels = 0,
         wraps = 0;
     let ink = 0;
     for (const name of dictionary(p.textures, 64, 'textures')) {
         const t = p.textures[name];
         if (t?.kind === 'raster') {
             validateRaster(without(t, 'kind', 'strokes'));
+        } else if (t?.kind === 'print') {
+            validatePrint(without(t, 'kind', 'strokes'));
         } else if (t?.kind === 'photo') {
             validatePhoto(without(t, 'kind', 'strokes'));
         } else if (t?.kind === 'wrap') {
@@ -543,6 +635,7 @@ export function checkedCompilation(input: unknown, pass?: GeneratorPass): Projec
             reference(t.mesh, p.meshes, 'wrap mesh');
             const donor = reference(t.source, p.textures, 'wrap source');
             check(donor && donor.kind !== 'wrap', 'a projection needs a direct texture');
+            check(donor.kind !== 'print' || !donor.alpha, 'use UVs for a printed cut-out');
             checkTextureSize(t.size);
             if ('options' in t) validateWrapOptions(t.options);
             check(++wraps <= 16, 'texture projection count');
@@ -562,7 +655,9 @@ export function checkedCompilation(input: unknown, pass?: GeneratorPass): Projec
             options(t, { seed: 'integer', frequency: [0.01, 64], size: 'integer' });
         }
         checkTextureSize(t.size ?? 128);
-        texels += (t.size ?? 128) ** 2;
+        if (t.kind === 'print') printPixels += t.size ** 2;
+        else texels += (t.size ?? 128) ** 2;
+        check(printPixels <= 2_097_152, 'print pixel budget');
         check(texels <= 2097152, 'texture budget');
         if (t.strokes !== undefined) {
             ink += validateInk(t.strokes, t.size ?? 128);
@@ -609,11 +704,20 @@ export function checkedCompilation(input: unknown, pass?: GeneratorPass): Projec
     for (const name of dictionary(p.scenes, 32, 'scenes')) sceneData(p.scenes[name], p);
     reference(p.entry, p.scenes, 'entry scene');
     if (p.takes !== undefined) validateTakes(p.takes, p.scenes);
+    if (p.panoramas !== undefined) {
+        let pixels = 0;
+        for (const id of dictionary(p.panoramas, 8, 'panoramas')) {
+            const image = p.panoramas[id];
+            validatePanorama(image);
+            pixels += (image.width * image.width) / 2;
+        }
+        check(pixels <= 2_097_152, 'panorama budget');
+    }
     const costs = new Map<string, number[]>();
     const count = (m: Model, depth: number): number[] => {
         check(depth < 13, 'model cycle or depth');
         // Additive counts followed by maximum depth across nested models.
-        const totals = [0, 0, 0, 0, 0, 0, 0, 0, 1];
+        const totals = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1];
         for (const name of m.clips ?? []) totals[4] += p.clips[name].tracks.length;
         for (const n of Object.values(m.nodes)) {
             const copies = n.repeat?.count ?? 1;
@@ -631,16 +735,35 @@ export function checkedCompilation(input: unknown, pass?: GeneratorPass): Projec
                 n.joints?.length ?? 0,
                 n.joints && n.mesh ? vertexBounds.get(n.mesh)! : 0,
                 n.morph && n.mesh ? vertexBounds.get(n.mesh)! * n.morph.targets.length : 0,
+                n.light?.shadows ? 1 : 0,
+                n.shaft ? 1 : 0,
+                n.halo ? 1 : 0,
             ];
             if (n.model) {
                 const child = costs.get(n.model) ?? count(p.models[n.model], depth + 1);
                 costs.set(n.model, child);
                 for (let i = 0; i < cost.length; i++) cost[i] += child[i];
-                totals[8] = Math.max(totals[8], 1 + child[8]);
+                totals[cost.length] = Math.max(totals[cost.length], 1 + child[cost.length]);
             }
             for (let i = 0; i < cost.length; i++) totals[i] += copies * cost[i];
         }
-        const [nodes, lights, bodies, faces, motions, joints, skinned, shaped, levels] = totals;
+        const [
+            nodes,
+            lights,
+            bodies,
+            faces,
+            motions,
+            joints,
+            skinned,
+            shaped,
+            shadows,
+            shafts,
+            halos,
+            levels,
+        ] = totals;
+        check(halos <= 32, 'expanded halo budget');
+        check(shafts <= 8, 'expanded shaft budget');
+        check(shadows <= 4, 'expanded local shadow budget');
         check(shaped <= MAX_SHAPE_VERTICES, 'expanded shape budget');
         check(
             levels <= 13 &&

@@ -47,7 +47,7 @@ function plane(value: unknown, length: number) {
 export function rasterCredit(value: string) {
     check(typeof value === 'string' && value.length <= 240, 'raster credit');
     const credit = value.replace(
-        /^Poly Haven · CC0 · https:\/\/polyhaven\.com\/a\/([a-z0-9][a-z0-9_-]{0,80})$/,
+        /^Poly Haven · CC0 · https:\/\/polyhaven\.com\/a\/([a-zA-Z0-9][a-zA-Z0-9_-]{0,80})$/,
         'Poly Haven · CC0 · $1'
     );
     checkCredit(credit);

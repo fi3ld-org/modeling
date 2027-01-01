@@ -1,4 +1,5 @@
 import type { CompiledProject } from '../compile.ts';
+import { rgba } from '../rgba.ts';
 
 // https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html
 const BYTE = 5121,
@@ -35,15 +36,16 @@ function pngChunk(type: string, data: Uint8Array) {
     return bytes;
 }
 
-/** Portable RGB encoding with stored DEFLATE blocks. No canvas, platform codec or external URI. */
-export function png({ size, data }: CompiledProject['textures'][string]) {
+/** Portable RGB(A) encoding with stored DEFLATE blocks. No canvas, platform codec or external URI. */
+export function png({ size, data, alpha }: CompiledProject['textures'][string]) {
     const head = new Uint8Array(13);
     const view = new DataView(head.buffer);
     view.setUint32(0, size);
     view.setUint32(4, size);
     head[8] = 8;
-    head[9] = 2;
-    const stride = size * 3;
+    head[9] = alpha ? 6 : 2;
+    const stride = size * (alpha ? 4 : 3);
+    if (alpha) data = rgba(data, alpha);
     const raw = new Uint8Array(size * (stride + 1));
     for (let y = 0; y < size; y++)
         raw.set(data.subarray(y * stride, (y + 1) * stride), y * (stride + 1) + 1);

@@ -1,3 +1,4 @@
+import { planBufferMesh } from '../buffer.ts';
 import { planCage } from './cage.ts';
 import { planImplicit } from './implicit.ts';
 import { planNurbs } from './nurbs.ts';
@@ -119,6 +120,8 @@ export function planShape(recipe: Geometry): Plan {
         fields(recipe, 'kind modifiers ' + names);
     }
     switch (recipe.kind) {
+        case 'buffer':
+            return planBufferMesh(recipe);
         case 'implicit':
             return planImplicit(recipe);
         case 'nurbs':

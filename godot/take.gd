@@ -1,6 +1,6 @@
 extends RefCounted
 
-const CONTROLS:=["steps","forward","right","lift","jump","action"]
+const CONTROLS:=["steps","forward","right","lift","lookX","lookY","jump","action","choice"]
 const CAPTURE:=["ticks","width","encoding","pass","focus","span","pixel","pixels"]
 const MAX_TICKS:=12
 const MAX_VIEWS:=8
@@ -29,7 +29,10 @@ static func duration(inputs,saved:bool)->int:
         for field in input:
             if field not in CONTROLS:return 0
             var value=input[field]
-            if field=="jump" or field=="action":
+            if field=="choice":
+                if not value is String or value.length()>63 or value.begins_with("-") or value.begins_with("_"):return 0
+                if not value.replace("-","_").is_valid_ascii_identifier() or value in PROTOTYPE_NAMES:return 0
+            elif field=="jump" or field=="action":
                 if not value is bool:return 0
             elif field!="steps" and not bounded(value,-1,1):return 0
     return steps
@@ -105,8 +108,10 @@ var segment:=0
 var offset:=0
 var axis:=Vector2.ZERO
 var lift:=0.0
+var look:=Vector2.ZERO
 var jump:=false
 var action:=false
+var choice:=""
 
 func bind(command:Dictionary,takes:Dictionary)->bool:
     var op=command.get("op")
@@ -160,8 +165,10 @@ func advance()->void:
     var input:Dictionary=sequence[segment]
     axis=Vector2(input.get("right",0),input.get("forward",0))
     lift=float(input.get("lift",0))
+    look=Vector2(input.get("lookX",0),-input.get("lookY",0))
     jump=offset==0 and input.get("jump",false)
     action=offset==0 and input.get("action",false)
+    choice=input.get("choice","") if offset==0 else ""
     tick+=1
     offset+=1
     if offset==int(input.steps):

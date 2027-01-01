@@ -1,6 +1,7 @@
 extends RefCounted
 
 const SkinSurface=preload("res://skin_surface.gd")
+const LightBudget=preload("res://light_budget.gd")
 
 static func vec(v: Array) -> Vector3:
     return Vector3(v[0],v[1],v[2])
@@ -201,9 +202,10 @@ static func retained_nodes(stage:Dictionary,animated:Dictionary)->Dictionary:
             for key in cue.get(field,[]): keep[key] = true
     return keep
 
-# Forward+ and Mobile compute the node normal matrix before multiplying in
-# the instance. Keep the shared-stretch path outside the verified shader.
-static func supports_instance_normals()->bool:
+# Keep renderer-specific light pairing and the instance normal transform
+# on the verified version. Forward+ and Mobile form their normal matrix
+# before multiplying in the instance and retain the shared-stretch path.
+static func compatibility_472()->bool:
     var version:=Engine.get_version_info()
     return version.hex==0x040702 and version.status=="stable" and RenderingServer.get_current_rendering_method()=="gl_compatibility"
 
@@ -240,11 +242,13 @@ static func plan_batches(
     # Compatibility picks local lights per draw. Combining distant surfaces
     # can displace a nearby lamp when the renderer runs out of slots. Count
     # hidden lights too because gameplay may turn them on without rebuilding.
-    var limited:=lights>int(ProjectSettings.get_setting("rendering/limits/opengl/max_lights_per_object",8))
+    var limit:=int(ProjectSettings.get_setting("rendering/limits/opengl/max_lights_per_object",8))
+    var compatibility:=compatibility_472()
+    var budget:=LightBudget.new(stage,limit,transform_of,compatibility) if lights>limit else null
     var anchors := {"":""}
     var offsets := {"":Transform3D.IDENTITY}
     var uniform_ancestors:={}
-    if supports_instance_normals():uniform_ancestors[""]=true
+    if compatibility:uniform_ancestors[""]=true
     var active := {}
     var groups:Array[Batch] = []
     for n in stage.nodes:
@@ -263,7 +267,7 @@ static func plan_batches(
         var style:String = n.get("material","")
         var mat:Material = styles.get(style)
         if mat is ShaderMaterial: continue
-        if mat is BaseMaterial3D and mat.transparency != BaseMaterial3D.TRANSPARENCY_DISABLED: continue
+        if mat is BaseMaterial3D and mat.transparency not in [BaseMaterial3D.TRANSPARENCY_DISABLED,BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR]: continue
         var local := transform_of(n)
         var batch:Batch
         if id.get_file().contains("@"):
@@ -274,12 +278,12 @@ static func plan_batches(
                 groups.append(active[source])
             batch = active[source]
         else:
-            if limited and not (mat is BaseMaterial3D and mat.shading_mode==BaseMaterial3D.SHADING_MODE_UNSHADED):continue
             var anchor:String = anchors[parent]
             local = offsets[parent] * local
             if not positive_transform(local):continue
             var center:Vector3 = local * meshes[n.mesh].get_aabb().get_center()
-            var cell:Vector3 = (center / CELL_SIZE + Vector3.ONE * 0.5).floor()
+            var size:=4.0 if budget and not unlit(mat) else CELL_SIZE
+            var cell:Vector3 = (center / size + Vector3.ONE * 0.5).floor()
             var key := [anchor,n.mesh,style,cell]
             # A changing anchor scale can cancel the draw stretch. Meshes with
             # authored screen-error thresholds retain their existing LOD groups.
@@ -300,9 +304,16 @@ static func plan_batches(
         if not batch.repeat_id.is_empty() and not batch.transforms.all(positive_transform):continue
         if batch.instance_normals:
             batch.prepare_instances()
-            result.append(batch)
-        elif batch.prepare_frame() or batch.prepare_repeat(meshes[batch.mesh],cache):result.append(batch)
+        elif not batch.prepare_frame() and not batch.prepare_repeat(meshes[batch.mesh],cache):continue
+        if budget and batch.repeat_id.is_empty():
+            var mat:Material=styles.get(batch.material)
+            if not unlit(mat):
+                if not budget.fits(batch.parent,batch.frame,batch.transforms,meshes[batch.mesh]):continue
+        result.append(batch)
     return result
+
+static func unlit(mat:Material)->bool:
+    return mat is BaseMaterial3D and mat.shading_mode==BaseMaterial3D.SHADING_MODE_UNSHADED
 
 static func create(n:Dictionary,mesh:Mesh,mat:Material,gravity:float) -> Node3D:
     var target: Node3D
@@ -331,16 +342,30 @@ static func create(n:Dictionary,mesh:Mesh,mat:Material,gravity:float) -> Node3D:
         var visual:=MeshInstance3D.new()
         visual.mesh=mesh
         visual.material_override=mat
+        if mat and mat.has_meta("no_shadow"):visual.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
         if mat is ShaderMaterial:
             if mat.has_meta("displaces_vertices"):visual.extra_cull_margin=20
             visual.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
         target.add_child(visual)
     if n.has("light"):
-        var point:=OmniLight3D.new()
-        point.light_color=Color(n.light.color)
-        point.light_energy=n.light.energy
-        point.omni_range=n.light.range
-        target.add_child(point)
+        var light:Light3D
+        if n.light.has("spot"):
+            var spot:=SpotLight3D.new()
+            spot.spot_angle=n.light.spot
+            spot.spot_angle_attenuation=n.light.get("edge",1.0)
+            spot.spot_range=n.light.range
+            spot.spot_attenuation=n.light.get("attenuation",1.0)
+            light=spot
+        else:
+            var point:=OmniLight3D.new()
+            point.omni_range=n.light.range
+            point.omni_attenuation=n.light.get("attenuation",1.0)
+            light=point
+        light.light_color=Color(n.light.color)
+        light.light_energy=n.light.energy
+        light.shadow_enabled=n.light.get("shadows",false)
+        light.shadow_bias=n.light.get("bias",0.03)
+        target.add_child(light)
     target.transform=transform_of(n)
     target.visible=not n.get("hidden",false)
     target.set_meta("part",n.id)

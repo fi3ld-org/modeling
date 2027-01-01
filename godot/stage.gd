@@ -1,6 +1,14 @@
 extends Node3D
 const Geometry=preload("res://mesh.gd")
 const Materials=preload("res://materials.gd")
+const Film=preload("res://film.gd")
+const Story=preload("res://story.gd")
+var story:Story
+const SoundBank=preload("res://sound.gd")
+var bank:=SoundBank.new()
+var shafts:=preload("res://shaft.gd").new()
+const View=preload("res://view.gd")
+var view_input:=View.new()
 const Optics=preload("res://optics.gd")
 const Motion=preload("res://motion.gd")
 const Controller=preload("res://controller.gd")
@@ -18,6 +26,7 @@ var pickers:={}
 var styles:={}
 var glass:=Optics.new()
 var maps:={}
+var panoramas:={}
 var reused:={}
 var water:=[]
 var stage:Dictionary
@@ -64,6 +73,7 @@ func load_data(data:Dictionary)->bool:
     if not Take.valid_library(takes,data.scenes):return false
     var geometry:={}
     var textures:={}
+    var skies:={}
     var old_meshes:=0
     var old_textures:=0
     var next_shapes:=Shapes.new()
@@ -82,16 +92,23 @@ func load_data(data:Dictionary)->bool:
             textures[key]=maps[key]
             old_textures+=1
         else:textures[key]=Materials.make_texture(data.textures[key])
+    for key in data.get("panoramas",{}):
+        if data.panoramas[key]==null:
+            if not panoramas.has(key):return false
+            skies[key]=panoramas[key]
+        else:skies[key]=Materials.make_panorama(data.panoramas[key])
     for key in data.scenes:
         for field in ["nodes","channels"]:
             if data.scenes[key][field]!=null:continue
             if not pack.get("scenes",{}).has(key):return false
             data.scenes[key][field]=pack.scenes[key][field]
+    clear_story()
     pack={"entry":data.entry,"scenes":data.scenes,"materials":data.materials,"takes":takes.duplicate(true)}
     pickers.clear()
     meshes=geometry
     shapes=next_shapes
     maps=textures
+    panoramas=skies
     reused={"meshes":old_meshes,"textures":old_textures}
     styles.clear()
     glass.reset(data.get("optics",{}),data.materials)
@@ -116,10 +133,18 @@ func draw_batch(group:Geometry.Batch)->void:
     if group.repeat_id.is_empty():batch.set_meta("batch_ids",group.ids)
     else:batch.set_meta("part",group.repeat_id)
     batch.material_override=styles.get(group.material)
+    if batch.material_override and batch.material_override.has_meta("no_shadow"):
+        batch.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
     parts.get(group.parent,container).add_child(batch)
     batches+=1
 
+func clear_story()->void:
+    if story:story.fx.close()
+    story=null
+
 func enter(key:String,animate:bool)->void:
+    clear_story()
+    bank.running(false)
     if container:
         remove_child(container)
         container.queue_free()
@@ -148,9 +173,11 @@ func enter(key:String,animate:bool)->void:
     game=null
     container=Node3D.new()
     add_child(container)
+    bank.enter(container,stage.get("sounds",{}))
+    sync_audio()
     var env:Dictionary=stage.get("environment",{})
     var gravity:float=env.get("gravity",9.8)
-    Materials.light_scene(container,env,water)
+    Materials.light_scene(container,env,water,panoramas)
     var animated:={}
     for cue in stage.get("cues",{}).values():
         for id in cue.get("activate",[]):
@@ -158,6 +185,7 @@ func enter(key:String,animate:bool)->void:
     for channel in stage.channels:
         if not animated.has(channel.node):animated[channel.node]={}
         animated[channel.node][channel.property]=true
+    if stage.has("story"):Story.Stage.retain(stage,animated)
     var groups:=Geometry.plan_batches(stage,animated,styles,meshes)
     var instanced:={}
     for group in groups:
@@ -183,6 +211,7 @@ func enter(key:String,animate:bool)->void:
             if n.motion.any(func(m):return m.has("driver")):driven.append(track)
             else:motion.append(track)
     for group in groups:draw_batch(group)
+    shafts.bind(stage.nodes,parts)
     rig.bind(stage.nodes,parts)
     skins.bind(stage.nodes,parts,meshes,shapes)
     if not fabric.bind(stage.nodes,parts,skins.instances,gravity):
@@ -202,9 +231,14 @@ func enter(key:String,animate:bool)->void:
             motion.append(driven[i])
             driven.remove_at(i)
     var c:Dictionary=stage.camera
+    view_input.reset(stage)
     cam={"position":Geometry.vec(c.position),"target":Geometry.vec(c.target)}
-    if c.has("orthographic"):camera.set_orthogonal(c.orthographic,0.07,4500)
-    else:camera.set_perspective(c.get("fov",55),0.07,4500)
+    if c.has("orthographic"):camera.set_orthogonal(c.orthographic,c.get("near",0.07),c.get("far",4500))
+    else:camera.set_perspective(c.get("fov",55),c.get("near",0.07),c.get("far",4500))
+    Film.apply(camera,env.get("film",{}))
+    if stage.has("story"):
+        story=Story.new()
+        story.bind(self)
     pose()
     fabric.reset()
     track_camera(0)
@@ -216,6 +250,8 @@ func transform_for(key:String)->Transform3D:
     return parent.global_transform*Geometry.transform_of(n)
 
 func pose(finish:=true)->void:
+    shafts.pose(elapsed)
+    if story:story.fx.pose(elapsed)
     Motion.animate(motion,stage.channels,parts,cam,elapsed,started,skins.instances)
     for shader in water:shader.set_shader_parameter("clock",elapsed)
     if finish:finish_pose()
@@ -234,6 +270,7 @@ func face(pos:Vector3,target:Vector3)->void:
 
 func track_camera(dt:float)->void:
     if override_view:return
+    if story and story.fx.track():return
     var c:Dictionary=stage.camera
     var eye:Vector3=cam.position
     var target:Vector3=cam.target
@@ -245,11 +282,24 @@ func track_camera(dt:float)->void:
             target=target.rotated(Vector3.UP,yaw)
         eye+=location.origin
         target+=location.origin
+    if view_input.control=="look":target=eye+view_input.look(target-eye)
     if dt>0 and c.get("smoothing",0)>0:
         var factor:=1.0-exp(-dt*float(c.smoothing))
         eye=camera.position.lerp(eye,factor)
         target=pivot.lerp(target,factor)
+    if c.has("obstacleRadius"):
+        eye=view_input.safe_eye(camera,target,eye,game.actor if game else null)
     face(eye,target)
+
+func turn_view(delta:Vector2)->void:
+    override_view=false
+    view_input.turn(delta)
+    track_camera(0)
+
+func drag_view(delta:Vector2,zoom:float)->void:
+    if view_input.control=="look":
+        if delta!=Vector2.ZERO:turn_view(delta*0.004)
+    elif override_view or view_input.control=="orbit":orbit(delta,zoom)
 
 func orbit(delta:Vector2,zoom:float)->void:
     override_view=true
@@ -289,8 +339,15 @@ func sync_platforms()->void:
             state.angular_velocity=motion_at_pause[1]
     if play:platform_motion.clear()
 
+func sync_audio()->void:
+    bank.running(play)
+
 func running(value:bool)->void:
     play=value
+    sync_audio()
+    rigid_motion(value and (not story or not story.paused))
+
+func rigid_motion(value:bool)->void:
     for body in body_list:
         if body.freeze==value:
             if value:
@@ -316,6 +373,8 @@ func check_cues(action:bool,jump:bool)->void:
         if not cue.get("after",[]).all(func(k):return triggered.has(k) and elapsed+0.000001>=triggered[k]+delay):continue
         if cue.has("near") and game.subject.global_position.distance_to(parts[cue.near].global_position)>cue.get("radius",2.0):continue
         triggered[key]=elapsed
+        if cue.has("sound"):bank.play(cue.sound)
+        if cue.has("stopSound"):bank.stop(cue.stopSound)
         for id in cue.get("show",[]):parts[id].visible=true
         for id in cue.get("hide",[]):parts[id].visible=false
         for id in cue.get("toggle",[]):parts[id].visible=not parts[id].visible
@@ -326,9 +385,11 @@ func check_cues(action:bool,jump:bool)->void:
         if cue.get("finish",false):finished=true
 
 func step(dt:float,axis:Vector2,lift:float,jump:bool,action:bool)->void:
+    if story and story.paused:return
     elapsed+=dt
+    if story:story.step(dt)
     pose(false)
-    if game and not finished:
+    if game and not finished and (not story or story.controls_player()):
         game.move(dt,axis,lift,jump,camera,elapsed)
         for label in game.contacts:
             if not contact_log.has(label) and contact_log.size()<64: contact_log.append(label)

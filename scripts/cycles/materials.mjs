@@ -45,7 +45,10 @@ export function surface(id, material, texture, asset) {
         shader += '<texture_coordinate name="uv"/>';
         const image = (name, bytes) => {
             // File names are local ordinals. No authored strings enter the XML.
-            asset('t' + id + name + '.png', png({ size, data: bytes }));
+            asset(
+                't' + id + name + '.png',
+                png({ size, data: bytes, alpha: name === 'base' ? texture.alpha : undefined })
+            );
             shader +=
                 '<image_texture name="' +
                 name +
@@ -58,6 +61,23 @@ export function surface(id, material, texture, asset) {
                 connect('uv uv', name + ' vector');
         };
         image('base', tinted(data, m.color));
+        if (texture.alpha) {
+            shader +=
+                '<math name="coverage" math_type="multiply" value2="' +
+                scalar(m.opacity ?? 1) +
+                '"/>' +
+                connect('base alpha', 'coverage value1');
+            let coverage = 'coverage value';
+            if (m.alphaCutoff !== undefined) {
+                shader +=
+                    '<math name="clip" math_type="greater_than" value2="' +
+                    scalar(m.alphaCutoff - 0.000001) +
+                    '"/>' +
+                    connect(coverage, 'clip value1');
+                coverage = 'clip value';
+            }
+            links += connect(coverage, m.unlit ? 'fade fac' : 's alpha');
+        }
         links += connect('base color', m.unlit ? 's color' : 's base_color');
         if (!m.unlit && orm) {
             const scaled = orm.map((v, i) => Math.round(v * [1, roughness, metallic][i % 3]));
@@ -78,10 +98,10 @@ export function surface(id, material, texture, asset) {
     }
     if (m.unlit) {
         shader += '<emission name="s" color="' + color + '" strength="1"/>';
-        if ((m.opacity ?? 1) < 1) {
+        if ((m.opacity ?? 1) < 1 || texture?.alpha) {
             shader +=
                 '<transparent_bsdf name="pass"/><mix_closure name="fade" fac="' +
-                scalar(m.opacity) +
+                scalar(m.opacity ?? 1) +
                 '"/>';
             links +=
                 connect('pass BSDF', 'fade closure1') +

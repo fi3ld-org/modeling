@@ -1,4 +1,13 @@
-import { check, finiteJson, id, only, record, reference, transform } from './checks.ts';
+import {
+    check,
+    finiteJson,
+    id,
+    MAX_PROJECT_BYTES,
+    only,
+    record,
+    reference,
+    transform,
+} from './checks.ts';
 import type { Collection, Edit, Project } from './types.ts';
 import { validateProject, checkedProject, checkedCompilation } from './validate.ts';
 import { GeneratorCache, realizeModel } from './generators.ts';
@@ -38,7 +47,13 @@ export function emptyProject(): Project {
 }
 
 export function parseProject(text: string): unknown {
-    check(typeof text === 'string' && text.length <= 2_000_000, 'source length');
+    check(
+        typeof text === 'string' &&
+            text.length <= MAX_PROJECT_BYTES &&
+            (text.length <= MAX_PROJECT_BYTES / 3 ||
+                new TextEncoder().encode(text).length <= MAX_PROJECT_BYTES),
+        'source length'
+    );
     return JSON.parse(text);
 }
 export function readExpandedProject(text: string): Project {
@@ -58,6 +73,7 @@ export const collections: readonly Collection[] = Object.freeze([
     'textures',
     'scenes',
     'takes',
+    'panoramas',
 ]);
 
 function settings(project: Project, step: Extract<Edit, { op: 'scene' | 'model' }>) {
@@ -66,7 +82,7 @@ function settings(project: Project, step: Extract<Edit, { op: 'scene' | 'model' 
     const owner: Record<string, unknown> = scene
         ? reference(step.id, project.scenes, 'scene')
         : reference(step.id, project.models, 'model');
-    const fields = scene ? 'camera environment game clips cues' : 'clips';
+    const fields = scene ? 'camera environment game clips cues sounds story' : 'clips';
     const value = step.value ?? {};
     only(value, fields, 'settings');
     const remove = step.remove ?? [];
@@ -241,7 +257,11 @@ export function editProject(project: Project, edits: readonly Edit[]): Project {
                 );
                 check(collections.includes(step.collection), 'collection');
                 const table: Record<string, unknown> =
-                    step.collection === 'takes' ? (next.takes ??= {}) : next[step.collection];
+                    step.collection === 'takes'
+                        ? (next.takes ??= {})
+                        : step.collection === 'panoramas'
+                          ? (next.panoramas ??= {})
+                          : next[step.collection];
                 if (step.collection === 'models') additions.delete(step.id);
                 if (step.op === 'put')
                     write(table, step.collection, step.id, step.value, step.createOnly);
@@ -250,6 +270,8 @@ export function editProject(project: Project, edits: readonly Edit[]): Project {
                     delete table[step.id];
                     if (step.collection === 'takes' && !Object.keys(table).length)
                         delete next.takes;
+                    if (step.collection === 'panoramas' && !Object.keys(table).length)
+                        delete next.panoramas;
                     if (step.collection === 'meshes' && next.levels) {
                         delete next.levels[step.id];
                         if (!Object.keys(next.levels).length) delete next.levels;
@@ -361,7 +383,10 @@ export function editProject(project: Project, edits: readonly Edit[]): Project {
             case 'finish': {
                 only(step, 'op id value', 'finish edit');
                 const source = reference(step.id, next.textures, 'texture');
-                check('colors' in source, 'a finish needs a procedural palette');
+                check(
+                    source.kind !== 'print' && 'colors' in source,
+                    'a finish needs a procedural palette'
+                );
                 const { colors, seed, size, strokes } = source;
                 next.textures[step.id] = {
                     kind: 'finish',

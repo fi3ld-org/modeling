@@ -79,7 +79,7 @@ func check_main()->void:
 
 func check_motion()->void:
     stage.enter("moving",false)
-    var mixed:=Geometry.supports_instance_normals()
+    var mixed:=Geometry.compatibility_472()
     expect(stage.batches==(6 if mixed else 12) and stage.batched_parts==24,"separate moving anchors")
     for key in ["slide","spin","gate","arch","base","pilot","solo","trigger","pulley","look","lamp"]:
         expect(stage.parts.has(key),"retained target "+key)
@@ -136,8 +136,8 @@ func check_stretches()->void:
     stage.enter("stretches",false)
     expect(Observation.picks(stage,pixels)==control,"exact hit IDs, normals, triangles and positions")
     if Engine.get_version_info().string.begins_with("4.7.2.stable") and RenderingServer.get_current_rendering_method()=="gl_compatibility":
-        expect(Geometry.supports_instance_normals(),"compatibility regression")
-    if not Geometry.supports_instance_normals():
+        expect(Geometry.compatibility_472(),"compatibility regression")
+    if not Geometry.compatibility_472():
         expect(stage.batches==0,"unsupported renderer fallback")
         return
     expect(stage.batches==2 and stage.batched_parts==34,"32+2 mixed slots")
@@ -254,8 +254,15 @@ func _physics_process(_dt:float)->bool:
         check_stretches()
         check_exclusions()
         check_special()
-        stage.enter("lamps",false)
-        expect(stage.batched_parts==2 and stage.parts.has("a") and stage.parts.has("b"),"object light limit")
+        for id in ["lamps","travelling","interactive","rotating","tilted","broad","small","cones"]:
+            stage.enter(id,false)
+            expect(stage.batched_parts==2 and stage.parts.has("a") and stage.parts.has("b"),"object light limit "+id)
+        for id in ["distant","fixed"]:
+            stage.enter(id,false)
+            expect(stage.batched_parts==4 and not stage.parts.has("a"),"safe draw "+id)
+        stage.enter("mixed_lights",false)
+        var paired:=Geometry.compatibility_472()
+        expect(stage.batched_parts==(4 if paired else 2) and stage.parts.has("a")!=paired,"independent light lists")
         check_arrays()
         check_dense()
     if frames==5:

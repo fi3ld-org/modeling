@@ -1,3 +1,5 @@
+import type { BufferMesh } from '../buffer.ts';
+
 export type Point2 = [number, number];
 export type CurvePoint =
     | Point2
@@ -252,6 +254,7 @@ export type ImplicitShape = {
 };
 
 type Shape =
+    | BufferMesh
     | ImplicitShape
     | Nurbs
     | Cage

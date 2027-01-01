@@ -24,7 +24,7 @@ function fixture(size = 64, withHeight = true) {
     return { size, base, orm, normal, credit: 'Synthetic', ...(height ? { height } : {}) };
 }
 
-test('lossless planes match independent base64url and remain byte exact through JSON', () => {
+test('lossless planes match independent unpadded base64 and remain byte exact through JSON', () => {
     for (const size of [64, 128, 256])
         for (const height of [true, false]) {
             const maps = fixture(size, height);
@@ -33,7 +33,10 @@ test('lossless planes match independent base64url and remain byte exact through 
             assert.equal(raster.height, height);
             const expected = [maps.base, maps.orm, maps.normal];
             if (height) expected.push(maps.height);
-            assert.equal(raster.data.join(''), Buffer.concat(expected).toString('base64url'));
+            assert.equal(
+                raster.data.join(''),
+                Buffer.concat(expected).toString('base64').replace(/=+$/, '')
+            );
             assert.ok(raster.data.every((chunk) => chunk.length <= 1024));
             finiteJson(raster);
             assert.deepEqual(read(raster), maps);
@@ -59,7 +62,7 @@ test('fixed compact layout interoperates for six or seven scalar planes', () => 
         const raster = encodeRaster(maps, compact);
         assert.deepEqual(raster, encodeRaster(maps, compact));
         const expected = Buffer.from(hex.repeat((64 * 64) / 16), 'hex');
-        assert.equal(raster.data.join(''), expected.toString('base64url'));
+        assert.equal(raster.data.join(''), expected.toString('base64').replace(/=+$/, ''));
         const restored = read(raster);
         assert.equal(!!restored.height, height);
         for (let i = 0; i < maps.orm.length; i += 3) {
@@ -121,6 +124,21 @@ test('credit is plain text, with the approved Poly Haven link reduced to its pub
     }
 });
 
+test('legacy URL-safe chunks retain their exact values without mixing alphabets', () => {
+    const maps = fixture();
+    const raster = encodeRaster(maps);
+    const legacy = raster.data.map((chunk) => chunk.replaceAll('+', '-').replaceAll('/', '_'));
+    assert.notEqual(legacy[0], raster.data[0]);
+    assert.deepEqual(read({ ...raster, data: legacy }), maps);
+    for (const data of [
+        [legacy[0], ...raster.data.slice(1)],
+        [raster.data[0], ...legacy.slice(1)],
+        ['_+' + legacy[0].slice(2), ...legacy.slice(1)],
+        ['A'.repeat(1024), legacy[1], ...raster.data.slice(2)],
+    ])
+        assert.throws(() => validateRaster({ ...raster, data }), /mixed raster chunk/);
+});
+
 test('reject malformed maps, settings, chunk sizes, alphabet and noncanonical trailing bits', () => {
     const maps = fixture();
     for (const patch of [
@@ -160,7 +178,7 @@ test('reject malformed maps, settings, chunk sizes, alphabet and noncanonical tr
         { data: data.slice(0, -1) },
         { data: ['A'.repeat(1025), ...data.slice(1)] },
         { data: [null, ...data.slice(1)] },
-        { data: [data[0].slice(0, -1) + '+', ...data.slice(1)] },
+        { data: [data[0].slice(0, -1) + '=', ...data.slice(1)] },
         { data: [...data.slice(0, -1), last.slice(0, -1) + 'B'] },
     ]) {
         assert.throws(() => validateRaster({ ...raster, ...patch }), /Invalid simulation/);

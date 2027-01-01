@@ -10,12 +10,15 @@ import { compileProject, emptyProject, packProject } from '../src/index.ts';
 test('player manifest includes all trusted runtime files and their preloads', () => {
     const source = new URL('../godot/', import.meta.url);
     const files = readdirSync(source).filter(
-        (name) => /\.(?:gd|tscn|godot)$/.test(name) && !name.startsWith('.')
+        (name) =>
+            (/\.(?:gd|tscn|godot|otf)$/.test(name) && !name.startsWith('.')) ||
+            name === 'Cormorant-OFL.md'
     );
     assert.deepEqual([...playerFiles].sort(), files.sort());
     for (const name of files) {
+        if (name.endsWith('.otf')) continue;
         const text = readFileSync(new URL(name, source), 'utf8');
-        for (const [, dependency] of text.matchAll(/res:\/\/([\w./-]+\.(?:gd|tscn))\b/g)) {
+        for (const [, dependency] of text.matchAll(/res:\/\/([\w./-]+\.(?:gd|tscn|otf))\b/g)) {
             assert.ok(playerFiles.includes(dependency), name + ' missing ' + dependency);
         }
     }

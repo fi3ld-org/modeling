@@ -5,6 +5,7 @@ import { spawnSync } from 'node:child_process';
 import { parseArgs } from 'node:util';
 import { pathToFileURL } from 'node:url';
 import { ProjectCompiler } from '../src/compile.ts';
+import { MAX_PROJECT_BYTES } from '../src/checks.ts';
 import { stillPose } from './pose.mjs';
 import { scalar, surface } from './cycles/materials.mjs';
 import { instanceWriter } from './cycles/geometry.mjs';
@@ -74,7 +75,7 @@ export function describePose(
             filter(denoise, prefilter) +
             '/>',
         camera(pose.camera, width, height, aperture, focus),
-        lights(env, center, span)
+        lights(env, center, span, project.panoramas, asset)
     );
     for (const node of pose.nodes) {
         const part = parts.get(node.id);
@@ -131,7 +132,7 @@ export function renderStill(project, options = {}) {
     try {
         let bytes = 0;
         const asset = (name, payload) => {
-            if (!/^(?:g\d+\.xml|t\d+(?:base|norm|orm)\.png|scene\.xml)$/.test(name))
+            if (!/^(?:g\d+\.xml|t\d+(?:base|norm|orm)\.png|sky\.hdr|scene\.xml)$/.test(name))
                 throw new Error('Invalid local asset');
             bytes += payload.length;
             if (bytes > 384 * 1024 * 1024)
@@ -243,7 +244,7 @@ async function main() {
         !output ||
         !/\.(?:png|exr)$/.test(output) ||
         rest.length ||
-        statSync(input).size > 2_000_000
+        statSync(input).size > MAX_PROJECT_BYTES
     )
         throw new Error(
             'Usage: node scripts/still.mjs FILE.simulation OUTPUT.png|OUTPUT.exr [--scene ID --time SECONDS | --take ID --tick N] [--width N --height N --samples N --threads N --device CPU|METAL --denoise --prefilter accurate|fast --aperture RADIUS --focus DISTANCE]'

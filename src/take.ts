@@ -5,8 +5,13 @@ export type ControllerInput = {
     forward?: number;
     right?: number;
     lift?: number;
+    /** Turn right or up at 90 degrees per second on a look camera. */
+    lookX?: number;
+    lookY?: number;
     jump?: boolean;
     action?: boolean;
+    /** A visible story action, activated just once at the start of this segment. */
+    choice?: string;
 };
 export type Take = { scene: string; sequence: ControllerInput[] };
 
@@ -25,7 +30,8 @@ function countSteps(sequence: unknown, saved: boolean, path: string): number {
     );
     let total = 0;
     for (const [index, input] of sequence.entries()) {
-        only(input, 'steps forward right lift jump action', 'input');
+        only(input, 'steps forward right lift lookX lookY jump action choice', 'input');
+        if ('choice' in input) id(input.choice);
         const steps = input.steps;
         if (!Number.isInteger(steps) || steps < 1 || steps > 600) {
             const value = Number.isFinite(steps) ? ` Got ${steps}.` : '';
@@ -37,7 +43,7 @@ function countSteps(sequence: unknown, saved: boolean, path: string): number {
                 `Invalid simulation steps at ${path}[${index}].steps. Expected an integer in 1..600.${value}${hint}`
             );
         }
-        for (const key of ['forward', 'right', 'lift'])
+        for (const key of ['forward', 'right', 'lift', 'lookX', 'lookY'])
             if (key in input) numbers(input[key], -1, 1, key);
         for (const key of ['jump', 'action'])
             if (key in input) check(typeof input[key] === 'boolean', key);

@@ -150,6 +150,45 @@ function fixture() {
             hidden: { light: { color: '#6444ff', energy: 2, range: 1 }, hidden: true },
         },
     };
+    // The ninth light is outside the group's reach. It may still move into
+    // range with an animated ancestor or after a story choice.
+    const region = (parent = {}) => ({
+        camera,
+        nodes: {
+            ...p.scenes.lamps.nodes,
+            rail: { position: [18, 0, 0], ...parent },
+            hidden: { ...p.scenes.lamps.nodes.hidden, parent: 'rail' },
+        },
+    });
+    p.scenes.distant = region();
+    // Batch bounds reach x=1.17. A lamp at 2.4 misses the pair on
+    // fixed axes. The same cube rotated through 45 degrees reaches it.
+    p.scenes.fixed = region({ position: [2.4, 0, 0] });
+    p.scenes.tilted = region({ position: [2.4, 0, 0], rotation: [0, Math.PI / 4, 0] });
+    p.scenes.broad = region({ position: [2.4, 0, 0], scale: [1.5, 1, 1] });
+    p.scenes.small = region({ position: [2, 0, 0], scale: [0.2, 0.2, 0.2] });
+    p.scenes.mixed_lights = region({ position: [0, 0, 0] });
+    const spot = { ...p.scenes.lamps.nodes.hidden.light, spot: 60 };
+    p.scenes.mixed_lights.nodes.hidden.light = spot;
+    p.scenes.cones = region({ position: [0, 0, 0] });
+    p.scenes.cones.nodes.hidden.light = spot;
+    p.scenes.cones.nodes.lamp = { ...p.scenes.cones.nodes.lamp, light: spot };
+    p.scenes.travelling = region({
+        motion: [{ property: 'position', wave: 'sin', period: 10, amount: [-18, 0, 0] }],
+    });
+    p.scenes.interactive = {
+        ...region(),
+        story: {
+            start: 'start',
+            variables: { level: { max: 3 } },
+            pages: { start: { actions: { move: { label: 'Move', add: { level: 1 } } } } },
+            bindings: [{ node: 'rail', variable: 'level', property: 'position', step: [-6, 0, 0] }],
+        },
+    };
+    p.scenes.rotating = region({
+        motion: [{ property: 'rotation', wave: 'spin', period: 8, amount: [0, 1, 0] }],
+    });
+    p.scenes.rotating.nodes.hidden.position = [18, 0, 0];
     // Stress one cell with enough records to span many batches and split one model across two.
     p.models.group = {
         nodes: Object.fromEntries(

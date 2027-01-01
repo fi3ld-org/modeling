@@ -156,8 +156,13 @@ static func pose(stage,keys:Array)->Dictionary:
         "target":Observation.array(stage.pivot),"points":points}
 
 static func begin_pass(stage,command:Dictionary)->Dictionary:
-    return Observation.begin_pass(stage,command.get("pass","beauty"),
+    var settings:=Observation.begin_pass(stage,command.get("pass","beauty"),
         float(command.get("span",100)),command.get("focus",""))
+    if "game_ui" in stage and stage.game_ui and stage.game_ui.visible and (
+        not settings.is_empty() or command.has("shots") or command.has("fit") or command.has("turntable")):
+        settings.overlay=stage.game_ui
+        stage.game_ui.visible=false
+    return settings
 
 static func collect(sheet:Sheet,stage,command:Dictionary,shot:Image,tick:=-1)->bool:
     if not append(sheet,shot,command.get("width",1080)):return false

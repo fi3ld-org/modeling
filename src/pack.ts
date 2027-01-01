@@ -1,4 +1,6 @@
 import type { CompiledProject, CompiledMesh, Stage } from './compile.ts';
+import { packedSky } from './panorama.ts';
+import { rgba } from './rgba.ts';
 function base64(input: ArrayBufferView) {
     const bytes = new Uint8Array(input.buffer, input.byteOffset, input.byteLength);
     // Avoid allocating an argument and a UTF-16 code unit per byte on large
@@ -61,9 +63,18 @@ export type PackedProject<Reuse extends null = never> = Pick<
         }
     >;
     meshes: Record<string, ReturnType<typeof packedMesh> | Reuse>;
+    panoramas?: Record<string, { width: number; data: string } | Reuse>;
     textures: Record<
         string,
-        { size: number; data: string; normal?: string; orm?: string; height?: string } | Reuse
+        | {
+              size: number;
+              data: string;
+              rgba?: boolean;
+              normal?: string;
+              orm?: string;
+              height?: string;
+          }
+        | Reuse
     >;
 };
 
@@ -96,6 +107,21 @@ export function packProject(
         entry: p.entry,
         ...(p.takes && { takes: p.takes }),
         ...(p.optics && { optics: p.optics }),
+        ...(p.panoramas && {
+            panoramas: Object.fromEntries(
+                Object.entries(p.panoramas).map(([id, image]) => {
+                    const old = acknowledged?.panoramas?.[id];
+                    const same =
+                        old &&
+                        old.width === image.width &&
+                        image.data.every((v, i) => old.data[i] === v);
+                    return [
+                        id,
+                        same ? null : { width: image.width, data: base64(packedSky(image)) },
+                    ];
+                })
+            ),
+        }),
         scenes: !acknowledged
             ? p.scenes
             : Object.fromEntries(
@@ -127,7 +153,8 @@ export function packProject(
                     ? null
                     : {
                           size: t.size,
-                          data: base64(t.data),
+                          data: base64(t.alpha ? rgba(t.data, t.alpha) : t.data),
+                          ...(t.alpha && { rgba: true }),
                           ...(t.normal && { normal: base64(t.normal) }),
                           ...(t.orm && { orm: base64(t.orm) }),
                           ...(t.height && { height: base64(t.height) }),

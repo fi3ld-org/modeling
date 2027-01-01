@@ -75,6 +75,20 @@ function lamp(matrix, kind, color, energy, options = '') {
 export function pointLamp(node, light) {
     const c = node.matrix.slice(12, 15);
     const r = Math.min(light.range * 0.025, 0.2);
+    if (light.spot !== undefined)
+        return lamp(
+            facing(node.matrix.slice(8, 11), c),
+            'spot',
+            light.color,
+            light.energy * 4 * Math.PI,
+            'radius="' +
+                scalar(r) +
+                '" spot_angle="' +
+                scalar(2 * light.spot * radians) +
+                '" spot_smooth="' +
+                scalar(Math.min(1, 0.25 * (light.edge ?? 1))) +
+                '"'
+        );
     return lamp(
         facing([0, 0, 1], c),
         'point',
@@ -84,8 +98,8 @@ export function pointLamp(node, light) {
     );
 }
 
-export function lights(env, center, span) {
-    let body = world(env);
+export function lights(env, center, span, panoramas, asset) {
+    let body = world(env, panoramas, asset);
     body +=
         '<shader name="lum"><emission name="e" color="1 1 1" strength="1"/><connect from="e emission" to="output surface"/></shader>';
     body += '<light light_type="background" strength="1 1 1" use_mis="true"/>';
